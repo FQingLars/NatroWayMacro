@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_gotoramp",[]]}},
+    {"expr":{"call":["nm_Walk",[{"num":9.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":6.75},{"var":"BackKey"},{"var":"RightKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotRight"},{"str":" 2}"}]}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":29.0},{"var":"RightKey"}]]}}
+  ]
+}

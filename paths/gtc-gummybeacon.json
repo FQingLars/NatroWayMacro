@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_gotoramp",[]]}},
+    {"expr":{"call":["nm_gotocannon",[]]}},
+    {"expr":{"call":["send",[{"str":"{e down}"}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":100.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{e up}{"},{"var":"LeftKey"},{"str":" down}{"},{"var":"FwdKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":1070.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space 2}"}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":2200.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"LeftKey"},{"str":" up}"}]}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":2200.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{space}{"},{"var":"FwdKey"},{"str":" up}"}]}]]}},
+    {"expr":{"call":["Sleep",[{"num":1200.0}]]}}
+  ]
+}

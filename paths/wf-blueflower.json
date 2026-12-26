@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_Walk",[{"num":18.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":65.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":10.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":4.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":3.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotRight"},{"str":" 2}"}]}]]}},
+    {"expr":{"call":["Sleep",[{"num":200.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"SC_E"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["Sleep",[{"num":50.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"SC_E"},{"str":" up}"}]}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":1500.0}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_walk",[{"num":2.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"BackKey"},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":22.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":3.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":10.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":10.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":4.0},{"var":"BackKey"}]]}}
+  ]
+}

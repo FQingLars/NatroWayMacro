@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "steps": [
+    {"if":[{"binary":["eq",{"var":"MoveMethod"},{"str":"walk"}]},[{"expr":{"call":["nm_gotoramp",[]]}},{"expr":{"call":["nm_Walk",[{"num":88.875},{"var":"BackKey"},{"var":"LeftKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":27.0},{"var":"LeftKey"}]]}},{"expr":{"call":["HyperSleep",[{"num":50.0}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotLeft"},{"str":" 2}"}]}]]}},{"expr":{"call":["HyperSleep",[{"num":50.0}]]}},{"expr":{"call":["nm_Walk",[{"num":50.0},{"var":"FwdKey"}]]}}],[{"expr":{"call":["nm_gotoramp",[]]}},{"expr":{"call":["nm_gotocannon",[]]}},{"expr":{"call":["send",[{"str":"{e down}"}]]}},{"expr":{"call":["HyperSleep",[{"num":100.0}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{e up}{"},{"var":"LeftKey"},{"str":" down}"}]}]]}},{"expr":{"call":["HyperSleep",[{"num":700.0}]]}},{"expr":{"call":["send",[{"str":"{space 2}"}]]}},{"expr":{"call":["HyperSleep",[{"num":4450.0}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"LeftKey"},{"str":" up}{space}"}]}]]}},{"expr":{"call":["HyperSleep",[{"num":1000.0}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotLeft"},{"str":" 2}"}]}]]}},{"expr":{"call":["nm_Walk",[{"num":4.0},{"var":"BackKey"},{"var":"LeftKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"FwdKey"},{"var":"LeftKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":6.0},{"var":"FwdKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"BackKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"RightKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":30.0},{"var":"FwdKey"}]]}}]]},
+    {"expr":{"call":["send",[{"str":"{space down}"}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":100.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space up}"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":6.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":9.0},{"var":"RightKey"},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":4.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":2.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":28.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":1.75},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":9.5},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":6.5},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["sleep",[{"num":100.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space down}"}]]}},
+    {"expr":{"call":["Hypersleep",[{"num":300.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space up}"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"FwdKey"}]]}}
+  ]
+}

@@ -1,0 +1,8 @@
+/target/
+/settings/
+/.serena/
+/tests/original/
+/nm_image_assets/
+*.[aA][hH][kK]
+*.ini
+.env*

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_walk",[{"num":4.5},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_walk",[{"num":4.5},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_walk",[{"num":2.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_walk",[{"num":10.0},{"var":"FwdKey"},{"var":"LeftKey"}]]}},
+    {"loop":[{"num":4.0},[{"expr":{"call":["nm_walk",[{"num":16.0},{"var":"BackKey"}]]}},{"expr":{"call":["nm_walk",[{"num":1.5},{"var":"RightKey"}]]}},{"expr":{"call":["nm_walk",[{"num":16.0},{"var":"FwdKey"}]]}},{"expr":{"call":["nm_walk",[{"num":1.5},{"var":"RightKey"}]]}}]]},
+    {"expr":{"call":["nm_walk",[{"num":16.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_walk",[{"num":6.0},{"var":"FwdKey"},{"var":"LeftKey"}]]}}
+  ]
+}

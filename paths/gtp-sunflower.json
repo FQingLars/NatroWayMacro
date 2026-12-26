@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_gotoramp",[]]}},
+    {"expr":{"call":["nm_Walk",[{"num":14.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotRight"},{"str":" 1}"}]}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":25.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":15.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":9.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotRight"},{"str":" 1}"}]}]]}}
+  ]
+}

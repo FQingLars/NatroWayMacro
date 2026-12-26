@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "steps": [
+    {"if":[{"binary":["eq",{"var":"MoveMethod"},{"str":"walk"}]},[{"expr":{"call":["nm_gotoramp",[]]}},{"expr":{"call":["nm_Walk",[{"num":47.25},{"var":"BackKey"},{"var":"LeftKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":40.5},{"var":"LeftKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":8.5},{"var":"BackKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":43.0},{"var":"LeftKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":13.0},{"var":"FwdKey"}]]}}],[{"expr":{"call":["nm_gotoramp",[]]}},{"expr":{"call":["nm_gotocannon",[]]}},{"expr":{"call":["send",[{"str":"{e down}"}]]}},{"expr":{"call":["HyperSleep",[{"num":100.0}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{e up}{"},{"var":"LeftKey"},{"str":" down}{"},{"var":"FwdKey"},{"str":" down}"}]}]]}},{"expr":{"call":["HyperSleep",[{"num":1180.0}]]}},{"expr":{"call":["send",[{"str":"{space 2}"}]]}},{"expr":{"call":["HyperSleep",[{"num":4950.0}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"FwdKey"},{"str":" up}{"},{"var":"LeftKey"},{"str":" up}{space}"}]}]]}},{"expr":{"call":["Sleep",[{"num":1500.0}]]}}]]}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_Walk",[{"num":9.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotLeft"},{"str":" 4}"}]}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":9.0},{"var":"BackKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"BackKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"LeftKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":2000.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space down}"}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":200.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space up}"}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":2000.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"BackKey"},{"str":" up}"}]}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"LeftKey"},{"str":" up}"}]}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":36.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":4.5},{"var":"FwdKey"},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":4.5},{"var":"FwdKey"},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":27.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":3.0},{"var":"FwdKey"},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":85.5},{"var":"FwdKey"}]]}},
+    {"switch":[{"var":"HiveSlot"},[[[{"num":3.0}],[{"expr":{"call":["nm_Walk",[{"num":2.7},{"var":"BackKey"}]]}}]]],[{"expr":{"call":["nm_Walk",[{"num":1.5},{"var":"BackKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":35.0},{"var":"RightKey"}]]}},{"expr":{"call":["nm_Walk",[{"num":2.7},{"var":"BackKey"}]]}}]]}
+  ]
+}

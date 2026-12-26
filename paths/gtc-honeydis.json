@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_Walk",[{"num":1.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"binary":["add",{"binary":["mul",{"num":9.2},{"binary":["sub",{"num":7.0},{"var":"HiveSlot"}]}]},{"num":10.0}]},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":2.0},{"var":"BackKey"},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":2.0},{"var":"BackKey"}]]}}
+  ]
+}

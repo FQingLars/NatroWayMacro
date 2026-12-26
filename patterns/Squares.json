@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "steps": [
+    {"loop":[{"var":"reps"},[{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCFBKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["add",{"binary":["mul",{"num":5.0},{"var":"size"}]},{"var":"A_Index"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCFBKey"},{"str":" up}{"},{"var":"TCLRKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["add",{"binary":["mul",{"num":5.0},{"var":"size"}]},{"var":"A_Index"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCLRKey"},{"str":" up}{"},{"var":"AFCFBKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["add",{"binary":["mul",{"num":5.0},{"var":"size"}]},{"var":"A_Index"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCFBKey"},{"str":" up}{"},{"var":"AFCLRKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["add",{"binary":["mul",{"num":5.0},{"var":"size"}]},{"var":"A_Index"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" up}"}]}]]}}]]}
+  ]
+}

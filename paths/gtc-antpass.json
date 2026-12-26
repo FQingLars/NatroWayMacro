@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_Walk",[{"num":3.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":52.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":3.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"FwdKey"},{"str":" down}{space down}"}]}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":300.0}]]}},
+    {"expr":{"call":["send",[{"str":"{space up}"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["send",[{"str":"{space down}"}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":300.0}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{space up}{"},{"var":"FwdKey"},{"str":" up}"}]}]]}},
+    {"expr":{"call":["HyperSleep",[{"num":500.0}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":2.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":15.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":6.0},{"var":"FwdKey"},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":7.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"BackKey"},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":23.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":12.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"LeftKey"},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":10.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":5.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":25.0},{"var":"FwdKey"},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":25.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":17.0},{"var":"BackKey"}]]}}
+  ]
+}

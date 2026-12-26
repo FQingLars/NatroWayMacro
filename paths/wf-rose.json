@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"call":["nm_Walk",[{"num":12.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":20.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"RotLeft"},{"str":" 2}"}]}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":35.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":41.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":9.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":28.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":8.0},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":6.0},{"var":"FwdKey"},{"var":"LeftKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":6.0},{"var":"FwdKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":1.5},{"var":"BackKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":35.0},{"var":"RightKey"}]]}},
+    {"expr":{"call":["nm_Walk",[{"num":2.7},{"var":"BackKey"}]]}}
+  ]
+}

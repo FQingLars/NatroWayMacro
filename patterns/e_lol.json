@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "steps": [
+    {"expr":{"assign":["spacingDelay",{"num":274.0}]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCLRKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["Walk",[{"binary":["mul",{"binary":["div",{"binary":["mul",{"var":"spacingDelay"},{"num":9.0}]},{"num":2000.0}]},{"binary":["add",{"binary":["mul",{"var":"reps"},{"num":2.0}]},{"num":1.0}]}]}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCLRKey"},{"str":" up}{"},{"var":"AFCFBKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["Walk",[{"binary":["mul",{"num":5.0},{"var":"size"}]}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCFBKey"},{"str":" up}"}]}]]}},
+    {"loop":[{"var":"reps"},[{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["div",{"binary":["mul",{"var":"spacingDelay"},{"num":9.0}]},{"num":2000.0}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" up}{"},{"var":"TCFBKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["mul",{"num":5.0},{"var":"size"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCFBKey"},{"str":" up}{"},{"var":"AFCLRKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["div",{"binary":["mul",{"var":"spacingDelay"},{"num":9.0}]},{"num":2000.0}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" up}{"},{"var":"AFCFBKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["mul",{"binary":["div",{"binary":["mul",{"binary":["add",{"num":1094.0},{"binary":["mul",{"num":25.0},{"var":"facingcorner"}]}]},{"num":9.0}]},{"num":2000.0}]},{"var":"size"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCFBKey"},{"str":" up}"}]}]]}}]]},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCLRKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["Walk",[{"binary":["mul",{"binary":["div",{"binary":["mul",{"var":"spacingDelay"},{"num":9.0}]},{"num":2000.0}]},{"binary":["add",{"binary":["mul",{"var":"reps"},{"num":2.0}]},{"num":0.5}]}]}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCLRKey"},{"str":" up}{"},{"var":"TCFBKey"},{"str":" down}"}]}]]}},
+    {"expr":{"call":["Walk",[{"binary":["mul",{"num":5.0},{"var":"size"}]}]]}},
+    {"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCFBKey"},{"str":" up}"}]}]]}},
+    {"loop":[{"var":"reps"},[{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["div",{"binary":["mul",{"var":"spacingDelay"},{"num":9.0}]},{"num":2000.0}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" up}{"},{"var":"AFCFBKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["mul",{"binary":["div",{"binary":["mul",{"binary":["add",{"num":1094.0},{"binary":["mul",{"num":25.0},{"var":"facingcorner"}]}]},{"num":9.0}]},{"num":2000.0}]},{"var":"size"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCFBKey"},{"str":" up}{"},{"var":"AFCLRKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["mul",{"binary":["div",{"binary":["mul",{"var":"spacingDelay"},{"num":9.0}]},{"num":2000.0}]},{"num":1.5}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"AFCLRKey"},{"str":" up}{"},{"var":"TCFBKey"},{"str":" down}"}]}]]}},{"expr":{"call":["Walk",[{"binary":["mul",{"num":5.0},{"var":"size"}]}]]}},{"expr":{"call":["send",[{"concat":[{"str":"{"},{"var":"TCFBKey"},{"str":" up}"}]}]]}}]]}
+  ]
+}
