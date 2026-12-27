@@ -70,6 +70,41 @@ fn board_tiles(width: usize, height: usize, count: usize, x_offset: i32) -> Vec<
         .collect()
 }
 
+fn header(frame: &Frame, assets: &Assets, wide: bool) -> bool {
+    let area = walk::crop_frame(
+        frame,
+        frame.width as i32 / 2 - 270,
+        frame.height as i32 / 2 - 240,
+        540,
+        100,
+    );
+    assets
+        .get(if wide { "MMTitleWide" } else { "MMTitle" })
+        .is_some_and(|title| find(&area, title, 0, 0, 0, 0, 16).is_some())
+}
+
+pub(in crate::engine) fn board_visible(frame: &Frame, assets: &Assets) -> bool {
+    board_open(frame, assets, 16, 0) || board_open(frame, assets, 20, 40)
+}
+fn board_open(frame: &Frame, assets: &Assets, count: usize, offset: i32) -> bool {
+    if header(frame, assets, count == 20) {
+        return true;
+    }
+    let tiles = board_tiles(frame.width as usize, frame.height as usize, count, offset);
+    tiles
+        .iter()
+        .filter(|&&tile| tile_state(frame, tile, assets).is_some())
+        .take(4)
+        .count()
+        == 4
+}
+
+fn tile_state(frame: &Frame, t: Tile, assets: &Assets) -> Option<bool> {
+    let area = walk::crop_frame(frame, t.x - 39, t.y - 23, 54, 38);
+    find(&area, assets.get("MMBorder")?, 0, 0, 16, 30, 6)?;
+    Some(find(&area, assets.get("MMEmptyTile")?, 29, 13, 0, 0, 6).is_none())
+}
+
 fn card_key(card: &crate::image::Image, assets: &Assets, game_bit: u8) -> Option<String> {
     for &(item, games) in ITEMS {
         if games & game_bit == 0 {
@@ -110,20 +145,18 @@ impl Engine {
     fn flip(&self, t: Tile, game_bit: u8) -> Result<Option<Card>> {
         self.input.move_to(t.x as f64, t.y as f64);
         self.wait(400.)?;
-        self.input.click_at(t.x as f64, t.y as f64, "left");
+        self.input.mouse_down("left");
+        let held = self.wait(100.);
+        self.input.mouse_up("left");
+        held?;
         self.wait(100.)?;
         let frame = self.frame()?;
         self.input
             .move_to(frame.width as f64 / 2., frame.height as f64 / 2. - 190.);
         self.wait(400.)?;
-        let border = self.assets.get("MMBorder").context("MMBorder")?;
-        let empty = self.assets.get("MMEmptyTile").context("MMEmptyTile")?;
         for _ in 0..60 {
             let frame = self.frame()?;
-            let area = walk::crop_frame(&frame, t.x - 35, t.y - 20, 45, 30);
-            if find(&area, border, 0, 0, 8, 20, 1).is_some()
-                && find(&area, empty, 25, 10, 0, 0, 1).is_none()
-            {
+            if tile_state(&frame, t, &self.assets) == Some(true) {
                 self.wait(300.)?;
                 let face = walk::crop_frame(self.frame()?.as_ref(), t.x - 25, t.y - 25, 50, 50);
                 let key = card_key(&face, &self.assets, game_bit);
@@ -148,34 +181,25 @@ impl Engine {
             "Extreme" => 8,
             _ => 16,
         };
-        let frame = self.frame()?;
-        let title_key = if count == 20 {
-            "MMTitleWide"
-        } else {
-            "MMTitle"
+        let open = |frame: &Frame| board_open(frame, &self.assets, count, x_offset);
+        let start = Instant::now();
+        let frame = loop {
+            let f = self.frame()?;
+            if open(&f) {
+                break f;
+            }
+            if start.elapsed() >= Duration::from_secs(5) {
+                return Ok(false);
+            }
+            self.wait(100.)?;
         };
-        let title = self
-            .assets
-            .get(title_key)
-            .context("missing Memory Match title template")?;
-        let open = |frame: &Frame| {
-            let header = walk::crop_frame(
-                frame,
-                frame.width as i32 / 2 - 250,
-                frame.height as i32 / 2 - 210,
-                500,
-                50,
-            );
-            find(&header, title, 0, 0, 0, 0, 8).is_some()
-        };
-        if !open(&frame) {
-            return Ok(false);
-        }
+        self.ctl
+            .report(format!("Memory Match · {display} · {count} карт"));
 
         let tiles = board_tiles(frame.width as usize, frame.height as usize, count, x_offset);
         let mut known: Vec<Option<Card>> = (0..count).map(|_| None).collect();
         let mut matched = vec![false; count];
-        for _ in 0..10 {
+        for turn in 1..=10 {
             self.check()?;
             let now = self.frame()?;
             if !open(&now) {
@@ -206,7 +230,15 @@ impl Engine {
             else {
                 break;
             };
+            self.ctl
+                .report(format!("Memory Match · ход {turn} · карта {}", a + 1));
             let Some(first) = self.flip(tiles[a], game_bit)? else {
+                if open(self.frame()?.as_ref()) {
+                    bail!(
+                        "Memory Match: карта {} не открылась · проверьте позицию курсора и масштаб",
+                        a + 1
+                    );
+                }
                 break;
             };
             known[a] = Some(first);
@@ -221,6 +253,9 @@ impl Engine {
                 break;
             }
             let Some(second) = self.flip(tiles[b], game_bit)? else {
+                if open(self.frame()?.as_ref()) {
+                    bail!("Memory Match: не удалось распознать вторую карту {}", b + 1);
+                }
                 break;
             };
             known[b] = Some(second);

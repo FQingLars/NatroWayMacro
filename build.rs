@@ -13,7 +13,10 @@ fn main() {
             if p.extension().is_some_and(|x| x == "json") {
                 let key =
                     format!("{dir}/{}", p.file_stem().unwrap().to_str().unwrap()).to_lowercase();
-                out.push_str(&format!("({key:?},include_str!({p:?})),\n"));
+                let relative = p.strip_prefix(&root).unwrap();
+                out.push_str(&format!(
+                    "({key:?},include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/\", {relative:?}))),\n"
+                ));
             }
         }
     }

@@ -62,7 +62,7 @@ fn shrine_slot(cfg: &Config, rotation: usize) -> Option<(usize, &str, u32, Optio
 }
 
 impl Engine {
-    pub(super) fn donations(&mut self, f: &FieldConfig) -> Result<()> {
+    pub(in crate::engine) fn wind_shrine(&mut self, f: &FieldConfig) -> Result<()> {
         let now = unix();
         if due(
             &self.cfg,
@@ -74,6 +74,10 @@ impl Engine {
         ) {
             self.shrine(f)?;
         }
+        Ok(())
+    }
+    pub(super) fn donations(&mut self, f: &FieldConfig) -> Result<()> {
+        let now = unix();
         if due(
             &self.cfg,
             "Collect",

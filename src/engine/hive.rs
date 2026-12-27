@@ -199,6 +199,10 @@ impl Engine {
                 let s = indicators(&frame, &self.assets, self.offset)?;
                 let seconds = start.elapsed().as_secs();
                 let action = progress.update(s, seconds, balloon);
+                self.hotbar("At Hive")?;
+                if s.honey && matches!(action, Action::Wait) {
+                    self.enzymes()?;
+                }
                 match action {
                     Action::Press => {
                         self.ctl
@@ -232,7 +236,7 @@ impl Engine {
                 self.wait(1000.)?;
             }
         }
-        bail!("Не удалось возобновить конвертацию у улья после сброса")
+        self.route_failure("Не удалось возобновить конвертацию у улья после сброса")
     }
 }
 

@@ -35,6 +35,12 @@ pub const SETTINGS_DEFAULTS: &[(&str, &str)] = &[
     ("FallbackServer2", ""),
     ("FallbackServer3", ""),
     ("ReconnectMethod", "Deeplink"),
+    ("AutoReconnect", "0"),
+    ("RecoveryRetries", "2"),
+    ("MotionGuard", "1"),
+    ("FreezeGuard", "1"),
+    ("ServerAttempts", "5"),
+    ("ReconnectTimeout", "180"),
     ("ClaimMethod", "ToSlot"),
     ("ReconnectInterval", ""),
     ("ReconnectHour", ""),
@@ -63,6 +69,27 @@ pub const SETTINGS_DEFAULTS: &[(&str, &str)] = &[
     ("EnableBeesmasTime", "0"),
     ("HideErrors", "1"),
     ("ReleaseChannel", "Stable"),
+];
+
+pub const QUEST_DEFAULTS: &[(&str, &str)] = &[
+    ("QuestGatherMins", "5"),
+    ("QuestGatherReturnBy", "Walk"),
+    ("QuestBoostCheck", "0"),
+    ("PolarQuestCheck", "0"),
+    ("PolarQuestGatherInterruptCheck", "1"),
+    ("PolarQuestProgress", "Unknown"),
+    ("HoneyQuestCheck", "0"),
+    ("HoneyQuestProgress", "Unknown"),
+    ("BlackQuestCheck", "0"),
+    ("BlackQuestProgress", "Unknown"),
+    ("BrownQuestCheck", "0"),
+    ("BrownQuestProgress", "Unknown"),
+    ("BuckoQuestCheck", "0"),
+    ("BuckoQuestGatherInterruptCheck", "1"),
+    ("BuckoQuestProgress", "Unknown"),
+    ("RileyQuestCheck", "0"),
+    ("RileyQuestGatherInterruptCheck", "1"),
+    ("RileyQuestProgress", "Unknown"),
 ];
 
 /// Fields of a Gather slot; index 1..=3 appends the number to the key name.
@@ -166,6 +193,7 @@ impl Config {
             .entry("MHarvestInterval".into())
             .or_insert_with(|| "2 hours".into());
         let boost = self.sections.entry("Boost".into()).or_default();
+        crate::engine::boost::defaults(boost);
         for i in 1..=3 {
             boost
                 .entry(format!("FieldBooster{i}"))
@@ -185,8 +213,20 @@ impl Config {
         for (k, v) in SETTINGS_DEFAULTS {
             s.entry(k.to_string()).or_insert_with(|| v.to_string());
         }
+        let quests = self.sections.entry("Quests".into()).or_default();
+        for (k, v) in QUEST_DEFAULTS {
+            quests.entry((*k).into()).or_insert_with(|| (*v).into());
+        }
         let collect = self.sections.entry("Collect".into()).or_default();
         for (k, v) in [
+            ("StingerCheck", "0"),
+            ("StingerDailyBonusCheck", "0"),
+            ("StingerCloverCheck", "1"),
+            ("StingerSpiderCheck", "1"),
+            ("StingerCactusCheck", "1"),
+            ("StingerRoseCheck", "1"),
+            ("StingerMountainTopCheck", "1"),
+            ("StingerPepperCheck", "1"),
             ("MondoAction", "Buff"),
             ("MondoLootDirection", "Random"),
             ("MondoSecs", "120"),
@@ -213,6 +253,11 @@ impl Config {
                 }
             }
         }
+        self.sections
+            .entry("Status".into())
+            .or_default()
+            .entry("TotalViciousKills".into())
+            .or_insert_with(|| "0".into());
         let g = self.sections.entry("Gather".into()).or_default();
         for slot in 1..=3 {
             for (field, vals) in GATHER_SLOT_DEFAULTS {
@@ -460,6 +505,12 @@ pub fn migrate_settings(src: &Path, dst_config: &mut Config) -> Result<(usize, u
     let text = read_ini(&file)?;
     let mut other = Config::default();
     other.parse_ini(&text);
+    let fields = file.with_file_name("field_config.ini");
+    if fields.is_file() {
+        let mut presets = Config::default();
+        presets.parse_ini(&read_ini(&fields)?);
+        crate::field_defaults::import(&mut other, &presets);
+    }
     let manual = file.with_file_name("manual_planters.ini");
     if manual.is_file() {
         let mut schedule = Config::default();
@@ -595,7 +646,7 @@ mod tests {
         std::fs::create_dir_all(src.join("settings")).unwrap();
         std::fs::create_dir_all(src.join("patterns")).unwrap();
         std::fs::write(src.join("patterns/Test.ahk"), "Walk(1)").unwrap();
-        let data="\u{feff}[Gather]\r\nFieldPatternReps1=7\r\nFieldUntilPack1=80\r\n[Extra]\r\nNote=Привет";
+        let data = "\u{feff}[Gather]\r\nFieldPatternReps1=7\r\nFieldUntilPack1=80\r\n[Extra]\r\nNote=Привет";
         std::fs::write(
             src.join("settings/nm_config.ini"),
             data.encode_utf16()

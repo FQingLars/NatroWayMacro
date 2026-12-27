@@ -10,9 +10,20 @@ pub struct Assets {
 
 impl Assets {
     pub fn load(_base_dir: &Path) -> Result<Self> {
-        let entries: HashMap<String, String> =
+        let mut entries: HashMap<String, String> =
             serde_json::from_str(include_str!("../templates.json"))?;
+        for data in [
+            include_str!("../boost_templates.json"),
+            include_str!("../vicious_templates.json"),
+            include_str!("../quest_templates.json"),
+        ] {
+            entries.extend(serde_json::from_str::<HashMap<String, String>>(data)?);
+        }
         let mut bitmaps = HashMap::with_capacity(entries.len());
+        bitmaps.insert(
+            "died".into(),
+            Arc::new(Image::from_png_bytes(include_bytes!("engine/died.png"))?),
+        );
         for (key, png) in entries {
             let image = Image::from_base64(&png).with_context(|| format!("template {key}"))?;
             bitmaps.insert(key, Arc::new(image));

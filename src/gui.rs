@@ -126,7 +126,10 @@ impl Editor<'_> {
     fn number(&mut self, ui: &mut egui::Ui, name: &str, min: f64, max: f64, suffix: &str) {
         let key = self.key(name);
         let mut n = self.cfg.get_f64(self.section, &key, min);
-        let decimals = if matches!(name, "MoveSpeedNum" | "UntilMins") {
+        let decimals = if matches!(
+            name,
+            "MoveSpeedNum" | "UntilMins" | "AutoFieldBoostRefresh" | "AFBHoursLimit"
+        ) {
             2
         } else {
             0
@@ -192,7 +195,22 @@ fn gather(ui: &mut egui::Ui, cfg: &mut Config, patterns: &[String]) {
                     ui.add_enabled_ui(
                         !ed.cfg.field_slot(slot).name.eq_ignore_ascii_case("none"),
                         |ui| {
-                            ed.flag(ui, "DriftCheck", "Drift compensation");
+                            let field=ed.cfg.field_slot(slot);
+                            ui.add_enabled_ui(ed.cfg.get("Settings","SprinklerType")==Some("Supreme") && !field.pattern.eq_ignore_ascii_case("Stationary"),|ui|{
+                                ed.flag(ui, "DriftCheck", "Drift compensation");
+                            }).response.on_hover_text("После паттерна ищет Supreme Saturator и идёт к нему. Нужен видимый спринклер и вид сверху. Для Stationary отключено.");
+                            ui.horizontal(|ui|{
+                                if ui.small_button("Save").on_hover_text("Сохранить параметры поля для всех слотов, Quests и Planters").clicked(){
+                                    crate::field_defaults::save(ed.cfg,slot);
+                                }
+                                if ui.small_button("Load").on_hover_text("Вернуть сохранённые параметры поля или стандартные, если сохранения нет").clicked(){
+                                    crate::field_defaults::apply(ed.cfg,slot,&field.name);
+                                }
+                                if ed.cfg.get(&format!("Field:{}",field.name),"pattern").is_some(){ui.small("Saved");}
+                                if ed.cfg.get("Arrival",&field.name).is_some_and(|s|!s.is_empty()) && ui.small_button("×").on_hover_text("Удалить ориентир поля, сохранённый в Status").clicked(){
+                                    ed.cfg.set("Arrival",&field.name,"");
+                                }
+                            });
                         },
                     );
                 });
@@ -320,11 +338,13 @@ fn tabs_keep_controls_visible() {
         "Bug Run",
         "Manual Planters",
         "Allowed fields",
+        "Auto reconnect",
+        "Polar Bear",
     ]
     .iter()
     .enumerate()
     {
-        app.tab = tab.min(6);
+        app.tab = if tab >= 8 { tab - 1 } else { tab.min(6) };
         if tab == 6 {
             app.cfg.set("Planters", "PlanterMode", "1");
             app.cfg.set("Planters", "PlanterField1", "Rose");
@@ -371,6 +391,19 @@ fn tabs_keep_controls_visible() {
         }
         if tab == 3 {
             assert!(visible.iter().any(|v| v.contains("Zoom with mouse wheel")));
+        }
+        if tab == 4 {
+            for label in [
+                "Auto Field Boost",
+                "Sticker Stack",
+                "Voucher",
+                "Hotbar",
+                "Sunflower",
+                "Coconut",
+                "Glitter",
+            ] {
+                assert!(visible.iter().any(|v| v.contains(label)), "{label} missing");
+            }
         }
         if tab == 5 {
             assert!(visible.iter().any(|v| v.contains("Retry")));
@@ -477,9 +510,17 @@ impl App {
         let status = self.log.back().cloned().unwrap_or_default();
         egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().button_padding = egui::vec2(14., 6.);
+                ui.spacing_mut().button_padding = egui::vec2(9., 6.);
                 for (i, name) in [
-                    "Gather", "Collect", "Status", "Settings", "Boost", "Kill", "Planters",
+                    "Gather",
+                    "Collect",
+                    "Status",
+                    "Settings",
+                    "Boost",
+                    "Kill",
+                    "Planters",
+                    "Reconnect",
+                    "Quests",
                 ]
                 .iter()
                 .enumerate()
@@ -562,6 +603,8 @@ impl App {
                     4 => self.boost_tab(ui),
                     5 => self.kill_tab(ui),
                     6 => self.planter_tab(ui),
+                    7 => self.reconnect_tab(ui),
+                    8 => self.quests_tab(ui),
                     _ => self.settings_tab(ui),
                 });
             });
@@ -603,6 +646,17 @@ impl App {
                 ui.strong("Session stats");
                 ui.separator();
                 let stats = self.ctl.stats.lock().unwrap();
+                if let Some((field,view))=&stats.arrival{
+                    ui.horizontal(|ui|{
+                        ui.label(format!("Arrival: {field}"));
+                        if ui.add_enabled(self.worker.is_none(),egui::Button::new("Remember"))
+                            .on_hover_text("После Stop: запомнить последний вид сразу после маршрута, до установки спринклера. Сохраняйте только проверенные выезды.")
+                            .clicked(){
+                            self.cfg.set("Arrival",field,view.clone());
+                            self.ctl.report(format!("Сохранён ориентир · {field}"));
+                        }
+                    });
+                }
                 let time = |d: Duration| {
                     format!(
                         "{:02}:{:02}:{:02}",
@@ -619,6 +673,8 @@ impl App {
                         ("Collect · E pressed", stats.collected.to_string()),
                         ("Collect · missed", stats.missed.to_string()),
                         ("Boss kills", stats.bosses.to_string()),
+                        ("Recoveries", stats.recoveries.to_string()),
+                        ("Reconnects", stats.reconnects.to_string()),
                     ] {
                         ui.label(label);
                         ui.monospace(v);
@@ -636,40 +692,161 @@ impl App {
             section: "Boost",
             slot: 0,
         };
-        ui.group(|ui| {
-            ui.strong("Field Boosters");
-            ui.horizontal(|ui| {
-                for i in 1..=3 {
-                    ui.label(format!("{i}:"));
-                    ed.choice(
-                        ui,
-                        &format!("FieldBooster{i}"),
-                        &["None", "Red", "Blue", "Mountain"],
-                        112.,
-                    );
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Minimum interval");
-                ed.number(ui, "FieldBoosterMins", 0., 60., " min");
-            });
-            ui.label("None ends the rotation. Each booster has a 45 min cooldown.");
-        });
-        ed.flag(ui, "BoostChaserCheck", "Gather in boosted field");
-        ui.add_enabled_ui(ed.cfg.get_bool("Boost", "BoostChaserCheck", false), |ui| {
-            ui.horizontal_top(|ui| {
-                for (name, fields) in engine::BOOSTERS {
-                    ui.vertical(|ui| {
-                        ui.set_min_width(150.);
-                        ui.strong(name);
-                        for field in fields {
-                            ed.flag(
+        let was_chasing = ed.cfg.get_bool("Boost", "BoostChaserCheck", false);
+        let was_auto = ed.cfg.get_bool("Boost", "AutoFieldBoostActive", false);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(276.);
+                ui.group(|ui| {
+                    ui.strong("Field Boosters");
+                    ui.horizontal(|ui| {
+                        for i in 1..=3 {
+                            ed.choice(
                                 ui,
-                                &format!("{}BoosterCheck", field.replace(' ', "")),
-                                field,
+                                &format!("FieldBooster{i}"),
+                                &["None", "Red", "Blue", "Mountain"],
+                                78.,
                             );
                         }
                     });
+                    ui.horizontal(|ui| {
+                        ui.label("Minimum interval");
+                        ed.number(ui, "FieldBoosterMins", 0., 60., " min");
+                    });
+                });
+                ed.flag(ui, "BoostChaserCheck", "Gather in boosted field");
+                if !was_chasing && ed.cfg.get_bool("Boost", "BoostChaserCheck", false) {
+                    ed.cfg.set("Boost", "AutoFieldBoostActive", "0");
+                }
+                ui.add_enabled_ui(ed.cfg.get_bool("Boost", "BoostChaserCheck", false), |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        for (name, fields) in engine::BOOSTERS {
+                            ui.vertical(|ui| {
+                                ui.set_width(87.);
+                                ui.strong(name);
+                                for field in fields {
+                                    ed.flag(
+                                        ui,
+                                        &format!("{}BoosterCheck", field.replace(' ', "")),
+                                        field,
+                                    );
+                                }
+                                if name == "Blue" {
+                                    ed.flag(ui, "CoconutBoosterCheck", "Coconut");
+                                } else if name == "Red" {
+                                    ed.flag(ui, "MountainTopBoosterCheck", "Mtn Top");
+                                }
+                            });
+                        }
+                    });
+                });
+            });
+            ui.vertical(|ui| {
+                ui.set_width(245.);
+                ui.group(|ui| {
+                    ed.flag(ui, "AutoFieldBoostActive", "Auto Field Boost");
+                    if !was_auto && ed.cfg.get_bool("Boost", "AutoFieldBoostActive", false) {
+                        ed.cfg.set("Boost", "BoostChaserCheck", "0");
+                        for key in ["AFBdiceUsed", "AFBglitterUsed"] {
+                            ed.cfg.set("Boost", key, "0");
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ed.flag(ui, "AFBFieldEnable", "Booster");
+                        ui.label("Refresh");
+                        ed.number(ui, "AutoFieldBoostRefresh", 8., 15., " min");
+                    });
+                    for item in ["Dice", "Glitter"] {
+                        ui.horizontal(|ui| {
+                            ed.flag(ui, &format!("AFB{item}Enable"), item);
+                            ed.choice(
+                                ui,
+                                &format!("AFB{item}Hotbar"),
+                                &["None", "2", "3", "4", "5", "6", "7"],
+                                48.,
+                            );
+                            ed.flag(ui, &format!("AFB{item}LimitEnable"), "Max");
+                            ed.number(ui, &format!("AFB{item}Limit"), 1., 9999., "");
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ed.flag(ui, "AFBHoursLimitEnable", "Time limit");
+                        ed.number(ui, "AFBHoursLimit", 0.01, 999., " h");
+                    });
+                    ui.small(format!(
+                        "Used: {} Dice · {} Glitter",
+                        ed.cfg.get_int("Boost", "AFBdiceUsed", 0),
+                        ed.cfg.get_int("Boost", "AFBglitterUsed", 0)
+                    ));
+                });
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ed.flag(ui, "StickerStackCheck", "Sticker Stack");
+                        ed.choice(
+                            ui,
+                            "StickerStackItem",
+                            &["Tickets", "Sticker", "Sticker+Tickets"],
+                            111.,
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ed.flag(ui, "StickerStackMode", "Fixed timer");
+                        ed.number(ui, "StickerStackTimer", 900., 86400., " s");
+                    });
+                    ui.horizontal(|ui| {
+                        ed.flag(ui, "StickerStackHive", "Hive skin");
+                        ed.flag(ui, "StickerStackCub", "Cub");
+                        ed.flag(ui, "StickerStackVoucher", "Voucher");
+                    });
+                });
+            });
+            ui.vertical(|ui| {
+                ui.set_width(221.);
+                ui.group(|ui| {
+                    ui.strong("Hotbar · mode / interval");
+                    for n in 2..=7 {
+                        ui.horizontal(|ui| {
+                            ui.label(n.to_string());
+                            let k = format!("HotbarWhile{n}");
+                            ed.choice(
+                                ui,
+                                &k,
+                                &[
+                                    "Never",
+                                    "Always",
+                                    "At Hive",
+                                    "Gathering",
+                                    "Attacking",
+                                    "GatherStart",
+                                    "Microconverter",
+                                    "Whirligig",
+                                    "Enzymes",
+                                    "Snowflake",
+                                ],
+                                114.,
+                            );
+                            ed.number(ui, &format!("HotbarTime{n}"), 0., 86400., " s");
+                        });
+                        if ed.cfg.get("Boost", &format!("HotbarWhile{n}")) == Some("Snowflake") {
+                            ui.horizontal(|ui| {
+                                ui.label("Snowflake max");
+                                ed.number(ui, &format!("HotbarMax{n}"), 0., 100., "%");
+                            });
+                        }
+                    }
+                });
+                ui.small(
+                    "Dice / Glitter: use separate slots set to Never. Check items before Start.",
+                );
+                if engine::boost::conflict(ed.cfg) {
+                    ui.colored_label(
+                        egui::Color32::DARK_RED,
+                        "Slot conflict: auto items blocked.",
+                    );
+                }
+                if ed.cfg.get_bool("Boost", "StickerStackCheck", false) {
+                    ui.small("Sticker Stack spends tickets or donates selected items.");
                 }
             });
         });
@@ -971,6 +1148,37 @@ impl App {
             section: "Collect",
             slot: 0,
         };
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ed.flag(ui, "StingerCheck", "Kill Vicious Bee");
+                ui.add_enabled_ui(ed.cfg.get_bool("Collect", "StingerCheck", false), |ui| {
+                    ed.flag(ui, "StingerDailyBonusCheck", "Only Daily Bonus");
+                });
+                ui.label(format!(
+                    "Total kills: {}",
+                    self.ctl
+                        .stats
+                        .lock()
+                        .unwrap()
+                        .vicious_kills
+                        .unwrap_or_else(|| ed.cfg.get_int("Status", "TotalViciousKills", 0))
+                ));
+            });
+            ui.add_enabled_ui(ed.cfg.get_bool("Collect", "StingerCheck", false), |ui| {
+                ui.horizontal(|ui| {
+                    for (key, label) in [
+                        ("StingerCloverCheck", "Clover"),
+                        ("StingerSpiderCheck", "Spider"),
+                        ("StingerCactusCheck", "Cactus"),
+                        ("StingerRoseCheck", "Rose"),
+                        ("StingerMountainTopCheck", "Mountain Top"),
+                        ("StingerPepperCheck", "Pepper"),
+                    ] {
+                        ed.flag(ui, key, label);
+                    }
+                });
+            });
+        });
         ui.horizontal(|ui| {
             ui.strong("Bug Run");
             for (label, value) in [("Select all", "1"), ("Clear all", "0")] {
@@ -1300,6 +1508,154 @@ impl App {
         });
     }
 
+    fn quests_tab(&mut self, ui: &mut egui::Ui) {
+        let journal = self.ctl.stats.lock().unwrap().journal.clone();
+        let mut ed = Editor {
+            cfg: &mut self.cfg,
+            section: "Quests",
+            slot: 0,
+        };
+        ui.horizontal(|ui| {
+            ui.label("Gather limit");
+            ed.number(ui, "QuestGatherMins", 1., 999., " min");
+            ui.label("Return to hive");
+            ed.choice(ui, "QuestGatherReturnBy", &["Walk", "Reset"], 74.);
+            ed.flag(ui, "QuestBoostCheck", "Use Boost tab");
+        });
+        ui.separator();
+        ui.columns(3, |cols| {
+            for (i, (name, check, interrupt)) in [
+                (
+                    "Polar Bear",
+                    "PolarQuestCheck",
+                    Some("PolarQuestGatherInterruptCheck"),
+                ),
+                ("Honey Bee", "HoneyQuestCheck", None),
+                ("Black Bear", "BlackQuestCheck", None),
+                ("Brown Bear", "BrownQuestCheck", None),
+                (
+                    "Bucko Bee",
+                    "BuckoQuestCheck",
+                    Some("BuckoQuestGatherInterruptCheck"),
+                ),
+                (
+                    "Riley Bee",
+                    "RileyQuestCheck",
+                    Some("RileyQuestGatherInterruptCheck"),
+                ),
+            ]
+            .iter()
+            .enumerate()
+            {
+                cols[i % 3].group(|ui| {
+                    ui.strong(*name);
+                    ed.flag(ui, check, "Enable");
+                    if let Some(key) = interrupt {
+                        ed.flag(ui, key, "Allow Gather Interrupt");
+                    }
+                    let key = format!("{}Progress", check.trim_end_matches("Check"));
+                    ui.label(
+                        journal
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or_else(|| ed.cfg.get_or("Quests", &key, "Unknown"))
+                            .replace('|', "\n"),
+                    );
+                });
+            }
+        });
+    }
+
+    fn reconnect_tab(&mut self, ui: &mut egui::Ui) {
+        let mut ed = Editor {
+            cfg: &mut self.cfg,
+            section: "Settings",
+            slot: 0,
+        };
+        ui.columns(2, |cols| {
+            cols[0].group(|ui| {
+                ui.strong("Sober · Flatpak");
+                ed.flag(ui, "AutoReconnect", "Auto reconnect");
+                ui.small("Разрешает закрывать и запускать Sober.");
+                ui.separator();
+                for (key, label) in engine::recovery::LINKS.iter().zip([
+                    "Private",
+                    "Fallback 1",
+                    "Fallback 2",
+                    "Fallback 3",
+                ]) {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([72., 20.], egui::Label::new(label));
+                        let mut v = ed.cfg.get_or("Settings", key, "");
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut v)
+                                    .password(true)
+                                    .hint_text("Roblox URL")
+                                    .desired_width(190.),
+                            )
+                            .changed()
+                        {
+                            ed.cfg.set("Settings", key, v.trim());
+                        }
+                        if !engine::recovery::valid_link(&v) {
+                            ui.colored_label(egui::Color32::DARK_RED, "URL!");
+                        }
+                    });
+                }
+                ed.flag(ui, "PublicFallback", "Public fallback");
+                ui.small("Без ссылок используется публичный сервер.");
+            });
+            cols[1].group(|ui| {
+                ui.strong("Recovery");
+                ui.horizontal(|ui| {
+                    ed.flag(ui, "MotionGuard", "Stuck detection");
+                    ed.flag(ui, "FreezeGuard", "Freeze detection");
+                });
+                for (key, label, min, max) in [
+                    ("RecoveryRetries", "Route / capture retries", 0., 5.),
+                    ("ServerAttempts", "Attempts per server", 1., 5.),
+                    ("ReconnectTimeout", "Loading timeout (s)", 30., 300.),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        ed.number(ui, key, min, max, "");
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Claim hive");
+                    ed.choice(ui, "ClaimMethod", &["ToSlot", "Detect"], 105.);
+                });
+                ui.separator();
+                ui.strong("Daily reconnect · UTC");
+                let mut enabled = ed.cfg.get_int("Settings", "ReconnectInterval", 0) > 0;
+                if ui.checkbox(&mut enabled, "Scheduled reconnect").changed() {
+                    ed.cfg.set(
+                        "Settings",
+                        "ReconnectInterval",
+                        if enabled { "24" } else { "" },
+                    );
+                    for key in ["ReconnectHour", "ReconnectMin"] {
+                        if ed.cfg.get_int("Settings", key, -1) < 0 {
+                            ed.cfg.set("Settings", key, "0");
+                        }
+                    }
+                }
+                if enabled {
+                    ui.horizontal(|ui| {
+                        ui.label("Every");
+                        ed.number(ui, "ReconnectInterval", 1., 24., " h");
+                        ui.label("from");
+                        ed.number(ui, "ReconnectHour", 0., 23., "");
+                        ui.label(":");
+                        ed.number(ui, "ReconnectMin", 0., 59., "");
+                    });
+                }
+                ui.small("Для расписания включите Auto reconnect.");
+            });
+        });
+    }
+
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
         let mut ed = Editor {
             cfg: &mut self.cfg,
@@ -1433,22 +1789,29 @@ impl eframe::App for App {
             };
             self.ctl.report(status);
             if let Ok(saved) = Config::load(&self.cfg.path) {
-                if let Some(last) = saved.get("Settings", "LastConvertBalloon") {
-                    self.cfg.set("Settings", "LastConvertBalloon", last);
-                }
-                if let Some(last) = saved.get("Boost", "LastGlitter") {
-                    self.cfg.set("Boost", "LastGlitter", last);
+                for key in ["LastConvertBalloon", "HiveSlot"]
+                    .into_iter()
+                    .chain(engine::recovery::LINKS)
+                {
+                    if let Some(value) = saved.get("Settings", key) {
+                        self.cfg.set("Settings", key, value);
+                    }
                 }
                 if let Some(keys) = saved.sections.get("Planters") {
                     for (key, value) in keys {
                         self.cfg.set("Planters", key, value);
                     }
                 }
-                for section in ["Collect", "Blender", "Shrine"] {
+                for section in ["Collect", "Blender", "Shrine", "Quests", "Boost"] {
                     if let Some(keys) = saved.sections.get(section) {
                         for (key, value) in keys {
                             self.cfg.set(section, key, value);
                         }
+                    }
+                }
+                for key in ["TotalViciousKills", "TotalQuestsComplete"] {
+                    if let Some(total) = saved.get("Status", key) {
+                        self.cfg.set("Status", key, total);
                     }
                 }
             }

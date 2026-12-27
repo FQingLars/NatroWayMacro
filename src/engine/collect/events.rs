@@ -4,6 +4,7 @@ pub(in crate::engine) struct Night {
     confidence: u8,
     until: i64,
     seq: u64,
+    checked: bool,
 }
 fn mondo_due(cfg: &Config, now: i64) -> bool {
     cfg.get_bool("Collect", "MondoBuffCheck", false)
@@ -15,6 +16,10 @@ fn mondo_due(cfg: &Config, now: i64) -> bool {
 impl Engine {
     fn detect_night(&self) -> bool {
         let mut state = self.night.get();
+        if state.checked && state.until > unix() {
+            return false;
+        }
+        state.checked = false;
         if state.until > unix() {
             return true;
         }
@@ -61,17 +66,42 @@ impl Engine {
         self.night.set(state);
         state.until > unix()
     }
-    pub(in crate::engine) fn collect_interrupt(&self) -> bool {
+    pub(in crate::engine) fn collect_interrupt(&self) -> Option<crate::engine::End> {
+        use crate::engine::End;
         let now = unix();
-        mondo_due(&self.cfg, now)
-            || interrupt(&self.cfg, now)
-            || (due(&self.cfg, "NightMemoryMatch", 28800, now) && self.detect_night())
+        if self.night_due(now) && self.detect_night() {
+            return Some(End::Night);
+        }
+        (mondo_due(&self.cfg, now) || interrupt(&self.cfg, now)).then_some(End::Task)
+    }
+    fn night_due(&self, now: i64) -> bool {
+        (due(&self.cfg, "NightMemoryMatch", 28800, now)
+            || crate::engine::vicious::due(&self.cfg, now))
+            && self.cfg.priority_list().iter().any(|s| s == "Night")
     }
     pub(in crate::engine) fn night_match(&mut self, f: &FieldConfig) -> Result<()> {
-        if due(&self.cfg, "NightMemoryMatch", 28800, unix()) && self.detect_night() {
-            self.visit("NightMemoryMatch", f, false)?;
-            self.night.set(Default::default());
+        if !self.night_due(unix()) || !self.detect_night() {
+            return Ok(());
         }
+        if !self.confirm_night()? {
+            self.night.set(Night {
+                checked: true,
+                until: unix() + 30,
+                ..Default::default()
+            });
+            return Ok(());
+        }
+        if due(&self.cfg, "NightMemoryMatch", 28800, unix()) {
+            self.visit("NightMemoryMatch", f, false)?;
+        }
+        if crate::engine::vicious::due(&self.cfg, unix()) {
+            self.vicious(f)?;
+        }
+        self.night.set(Night {
+            checked: true,
+            until: unix() + 300,
+            ..Default::default()
+        });
         Ok(())
     }
     fn mondo_seen(&self, buff: bool) -> Result<bool> {

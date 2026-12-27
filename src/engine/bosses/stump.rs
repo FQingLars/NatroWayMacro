@@ -2,7 +2,7 @@ use super::*;
 
 // nm_activeHoney: look for the honey indicator, or the alternate HUD
 // used by small hives. The snail can spend a long time outside the view.
-fn active_honey(frame: &Frame, offset: i32, bees: i64) -> bool {
+pub(in crate::engine) fn active_honey(frame: &Frame, offset: i32, bees: i64) -> bool {
     let indicator = |dx: i32, rgb: [u8; 3]| {
         let area = walk::crop_frame(frame, frame.width as i32 / 2 + dx, offset, 71, 35);
         area.data
@@ -217,6 +217,7 @@ impl Engine {
             let mut warned = false;
             let mut step = 0;
             loop {
+                self.hotbar("Attacking")?;
                 let won = if snail {
                     self.boss_amulet(self.cfg.get_int("Collect", "ShellAmuletMode", 1))?
                 } else {

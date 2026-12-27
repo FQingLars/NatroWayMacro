@@ -39,10 +39,12 @@ pub fn crop_frame(frame: &Frame, x: i32, y: i32, w: usize, h: usize) -> Image {
 /// Compute base movespeed and the hasty guard / gifted hasty flags from the
 /// configured unbuffed movespeed.
 pub fn movespeed_params(ms: f64) -> (f64, bool, bool) {
-    let m = ms * 1000.0;
-    let both = (m % 1265.0).abs() < 1e-6 || (((ms + 0.005) * 1000.0).round() % 1265.0).abs() < 1e-6;
-    let hasty_guard = both || (m % 1100.0).abs() < 0.00001;
-    let gifted_hasty = both || (m % 1150.0).abs() < 0.00001;
+    // Work in thousandths so decimal INI values cannot fall just below a
+    // multiple through floating point rounding.
+    let m = (ms * 1000.).round() as i64;
+    let both = m % 1265 == 0 || (m + 5) % 1265 == 0;
+    let hasty_guard = both || m % 1100 == 0;
+    let gifted_hasty = both || m % 1150 == 0;
     let divisor = if both {
         1.265
     } else if hasty_guard {
@@ -56,15 +58,25 @@ pub fn movespeed_params(ms: f64) -> (f64, bool, bool) {
     (base, hasty_guard, gifted_hasty)
 }
 
-/// Detect the current effective movespeed from the buff bar. Returns
-/// `None` if no frame is available yet.
-pub fn detect_movespeed(
+#[derive(Debug)]
+pub struct Movement {
+    pub speed: f64,
+    pub haste: i32,
+    pub coconut: bool,
+    pub plus: bool,
+    pub oil: bool,
+    pub smoothie: bool,
+    pub bear: bool,
+}
+
+/// Read effective speed and temporary bonuses from the same frame.
+pub fn movement(
     frame: &Frame,
     assets: &Assets,
     ms: f64,
     offset_y: i32,
     haste_cap: f64,
-) -> Option<f64> {
+) -> Option<Movement> {
     let area = crop_frame(
         frame,
         0,
@@ -164,7 +176,45 @@ pub fn detect_movespeed(
         * if haste_plus { 2.0 } else { 1.0 }
         * if oil { 1.2 } else { 1.0 }
         * if smoothie { 1.25 } else { 1.0 };
-    Some(v)
+    Some(Movement {
+        speed: v,
+        haste,
+        coconut: coconut_haste,
+        plus: haste_plus,
+        oil,
+        smoothie,
+        bear,
+    })
+}
+
+struct Travel {
+    remaining: f64,
+    speed: f64,
+    last: Instant,
+}
+
+impl Travel {
+    fn new(tiles: f64, speed: f64, start: Instant) -> Self {
+        // Walk.ahk starts at freq // 8, i.e. 1/8 stud.
+        Self {
+            remaining: tiles * 4. - 0.125,
+            speed,
+            last: start,
+        }
+    }
+
+    fn sample(&mut self, at: Instant, speed: f64) {
+        let dt = at.saturating_duration_since(self.last).as_secs_f64();
+        self.remaining -= (self.speed + speed) * 0.5 * dt;
+        self.speed = speed;
+        self.last = self.last.max(at);
+    }
+
+    fn delay(&self, now: Instant) -> Duration {
+        let left =
+            self.remaining / self.speed - now.saturating_duration_since(self.last).as_secs_f64();
+        Duration::from_secs_f64(left.clamp(0., 0.006))
+    }
 }
 
 /// Port of Walk.ahk's `Walk(n, hasteCap)`: blocks until the character has moved
@@ -191,31 +241,144 @@ pub fn walk_tiles(
         }
         return Ok(());
     }
-    // AHK uses QueryPerformanceCounter frequency (10 MHz on Windows); units
-    // cancel out as long as we use the same clock for speed*v and time.
-    // Here: time in seconds, distance target = tiles * 4 studs,
-    // d = freq // 8, in studs.
-    let target = tiles * 4.0;
-    let mut covered = 0.125;
-    let mut last_t = Instant::now();
-    let mut last_v = get_frame()
-        .and_then(|f| detect_movespeed(&f, assets, ms, offset_y, haste_cap))
-        .unwrap_or(ms.max(1.0));
-    while covered < target {
+    anyhow::ensure!(
+        haste_cap.is_finite() && haste_cap >= 0.,
+        "invalid haste cap"
+    );
+    let start = Instant::now();
+    let mut travel = Travel::new(tiles, ms.max(1.), start);
+    let mut seq = None;
+    loop {
+        if travel.delay(Instant::now()).is_zero() {
+            return Ok(());
+        }
         if cancel() {
             anyhow::bail!(crate::ahk::CANCEL_ERR);
         }
-        std::thread::sleep(Duration::from_millis(15));
-        let now = Instant::now();
-        let dt = (now - last_t).as_secs_f64();
-        last_t = now;
-        let v = get_frame()
-            .and_then(|f| detect_movespeed(&f, assets, ms, offset_y, haste_cap))
-            .unwrap_or(last_v);
-        covered += (last_v + v) / 2.0 * dt;
-        last_v = v;
+        if let Some(frame) = get_frame().filter(|f| seq != Some(f.seq)) {
+            let speed =
+                movement(&frame, assets, ms, offset_y, haste_cap).map_or(travel.speed, |m| m.speed);
+            if seq.is_none() {
+                travel.speed = speed;
+            } else {
+                travel.sample(frame.captured_at, speed);
+            }
+            seq = Some(frame.seq);
+        }
+        // Charge time spent reading the HUD to the current move. Never
+        // sleep for a full polling period when the end is closer.
+        let delay = travel.delay(Instant::now());
+        if delay.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(delay);
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "wall clock measurement; run with --release --ignored --nocapture"]
+    fn movement_timing() {
+        let assets = Assets::load(std::path::Path::new(".")).unwrap();
+        let frame = Arc::new(Frame {
+            width: 1920,
+            height: 78,
+            seq: 1,
+            captured_at: Instant::now(),
+            data: vec![0; 1920 * 78 * 4],
+        });
+        for tiles in [0.25, 1., 5.] {
+            let target = (tiles * 4. - 0.125) / 29.;
+            let mut errors = Vec::new();
+            for _ in 0..5 {
+                let t = Instant::now();
+                walk_tiles(
+                    tiles,
+                    0.,
+                    true,
+                    29.,
+                    0,
+                    &|| Some(frame.clone()),
+                    &assets,
+                    &|| false,
+                )
+                .unwrap();
+                errors.push((t.elapsed().as_secs_f64() - target) * 1000.);
+            }
+            errors.sort_by(f64::total_cmp);
+            println!(
+                "{tiles} tiles: target {:.3}ms; median error {:+.3}ms, max {:+.3}ms",
+                target * 1000.,
+                errors[2],
+                errors[4]
+            );
+        }
+    }
+
+    #[test]
+    fn precise_stop_and_frame_time() {
+        let t = Instant::now();
+        let mut path = Travel::new(1.03125, 20., t);
+        assert_eq!(path.delay(t), Duration::from_millis(6));
+        assert_eq!(
+            path.delay(t + Duration::from_millis(197)),
+            Duration::from_millis(3)
+        );
+        // 0.1s at mean speed 30 leaves one stud, 25ms at 40.
+        path.sample(t + Duration::from_millis(100), 40.);
+        assert_eq!(
+            path.delay(t + Duration::from_millis(124)),
+            Duration::from_millis(1)
+        );
+        assert!(path.delay(t + Duration::from_millis(126)).is_zero());
+    }
+
+    #[test]
+    fn permanent_bonuses() {
+        assert_eq!(movespeed_params(29.), (29., false, false));
+        assert_eq!(movespeed_params(31.90), (29., true, false));
+        assert_eq!(movespeed_params(33.35), (29., false, true));
+        assert_eq!(movespeed_params(36.68), (29., true, true));
+    }
+
+    #[test]
+    fn synthetic_buff_bar() {
+        let a = Assets::load(std::path::Path::new(".")).unwrap();
+        let mut f = Frame {
+            width: 400,
+            height: 100,
+            seq: 1,
+            captured_at: Instant::now(),
+            data: vec![0; 400 * 100 * 4],
+        };
+        fn paste(f: &mut Frame, x: usize, y: usize, b: &Image) {
+            for row in 0..b.height {
+                let i = ((48 + y + row) * 400 + x) * 4;
+                let w = b.width * 4;
+                f.data[i..i + w].copy_from_slice(&b.data[row * w..(row + 1) * w]);
+            }
+        }
+        let read = |f: &Frame, cap| movement(f, &a, 29., 0, cap).unwrap();
+        assert_eq!(read(&f, 0.).speed, 29.);
+        paste(&mut f, 50, 26, a.get("pbmhaste").unwrap());
+        assert_eq!(read(&f, 0.).haste, 1);
+        paste(&mut f, 63, 10, a.buff_chars[5].as_ref().unwrap());
+        assert_eq!(read(&f, 0.).haste, 5);
+        assert_eq!(read(&f, 5.).speed, 29.);
+        paste(&mut f, 100, 26, a.get("pbmhaste").unwrap());
+        paste(&mut f, 150, 26, a.get("pbmhasteplus").unwrap());
+        paste(&mut f, 200, 26, a.get("pbmoil").unwrap());
+        paste(&mut f, 250, 26, a.get("pbmsmoothie").unwrap());
+        paste(&mut f, 310, 26, a.get("pbmbearbrown").unwrap());
+        let m = read(&f, 2.);
+        assert!(
+            m.coconut && m.bear && m.plus && m.oil && m.smoothie,
+            "{m:?}"
+        );
+        assert!((m.speed - 43. * 1.3 * 2. * 1.2 * 1.25).abs() < 1e-6);
+    }
 }
 
 pub fn sleep_cancellable(dur: Duration, cancel: &dyn Fn() -> bool) -> bool {

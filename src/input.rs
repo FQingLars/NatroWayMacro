@@ -5,7 +5,8 @@
 //! a udev/seat ACL for the logged-in user (present on the target system).
 
 use anyhow::{anyhow, Result};
-use std::collections::HashMap;
+use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -397,8 +398,42 @@ impl Drop for UinputMouse {
     }
 }
 
+fn changed_keys(mut keys: Vec<String>, changes: &[(String, bool)]) -> Vec<String> {
+    for (name, pressed) in changes {
+        if !pressed {
+            keys.retain(|k| k != name);
+        } else if !keys.contains(name) {
+            keys.push(name.clone());
+        }
+    }
+    keys
+}
+
+fn movement_prefix(mut text: &str) -> Option<(Vec<(String, bool)>, &str)> {
+    let mut changes = Vec::new();
+    while let Some((token, rest)) = text.strip_prefix('{').and_then(|s| s.split_once('}')) {
+        let mut words = token.split_whitespace();
+        let (Some(key), Some(state), None) = (words.next(), words.next(), words.next()) else {
+            break;
+        };
+        let key = key_name(key);
+        if !matches!(key.as_str(), "w" | "a" | "s" | "d" | "space") {
+            break;
+        }
+        let down = match state.to_ascii_lowercase().as_str() {
+            "down" => true,
+            "up" => false,
+            _ => break,
+        };
+        changes.push((key, down));
+        text = rest;
+    }
+    (!changes.is_empty()).then_some((changes, text))
+}
+
 struct Inner {
-    held: HashMap<String, Child>,
+    held: Option<Child>,
+    keys: Vec<String>,
     error: Option<String>,
     mouse: Option<UinputMouse>,
     mouse_error_reported: bool,
@@ -420,7 +455,8 @@ impl Input {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(Inner {
-                held: HashMap::new(),
+                held: None,
+                keys: Vec::new(),
                 error: None,
                 mouse: None,
                 mouse_error_reported: false,
@@ -493,9 +529,9 @@ impl Input {
         if let Some(error) = g.error.take() {
             return Err(anyhow!(error));
         }
-        for (key, child) in &mut g.held {
+        if let Some(child) = &mut g.held {
             if let Some(status) = child.try_wait()? {
-                return Err(anyhow!("wtype: прервано удержание {key}: {status}"));
+                return Err(anyhow!("wtype: прервано удержание {:?}: {status}", g.keys));
             }
         }
         Ok(())
@@ -532,39 +568,105 @@ impl Input {
         cmd
     }
 
-    // Both directions must share a keymap for diagonal movement. A separate
-    // wtype invocation can reuse the same numeric keycode for another key.
+    fn start_hold(mut cmd: Command) -> Result<Child> {
+        let mut child = cmd.spawn()?;
+        // wtype 0.4 runs '-' after the Wayland roundtrip for every -P.
+        // Its stdin decoder ignores NUL. Once consumed, the chord is down.
+        let ready = (|| -> Result<()> {
+            let pipe = child
+                .stdin
+                .as_mut()
+                .ok_or_else(|| anyhow!("wtype: нет stdin"))?;
+            pipe.write_all(&[0])?;
+            let start = std::time::Instant::now();
+            loop {
+                let mut pending: libc::c_int = 0;
+                // Linux permits FIONREAD on the writer of a pipe. The pipe and
+                // output integer are both live until ioctl returns.
+                if unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut pending) } < 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+                if pending == 0 {
+                    break;
+                }
+                anyhow::ensure!(
+                    start.elapsed() < Duration::from_millis(100),
+                    "wtype: нет подтверждения нажатия за 100 мс"
+                );
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            anyhow::ensure!(
+                child.try_wait()?.is_none(),
+                "wtype: процесс завершился до начала движения"
+            );
+            Ok(())
+        })();
+        if let Err(e) = ready {
+            let _ = Self::release(child);
+            return Err(e);
+        }
+        Ok(child)
+    }
+
+    // All held keys share a keymap, including diagonals in AHK Send strings.
+    fn replace_keys(g: &mut Inner, keys: Vec<String>) -> Result<()> {
+        if g.keys == keys {
+            return Ok(());
+        }
+        g.keys.clear();
+        if let Some(old) = g.held.take() {
+            Self::release(old)?;
+        }
+        if !keys.is_empty() {
+            let names = keys.iter().map(String::as_str).collect::<Vec<_>>();
+            g.held = Some(Self::start_hold(Self::hold_command(&names))?);
+            g.keys = keys;
+        }
+        Ok(())
+    }
+
+    fn change_keys(&self, changes: &[(String, bool)]) {
+        let mut g = self.inner.lock().unwrap();
+        let keys = changed_keys(g.keys.clone(), changes);
+        if let Err(e) = Self::replace_keys(&mut g, keys) {
+            g.error = Some(format!("wtype: {e}"));
+        }
+    }
+
     pub fn with_chord(&self, keys: &[&str], action: impl FnOnce() -> Result<()>) -> Result<()> {
-        let mut child = Self::hold_command(keys).spawn()?;
+        let previous = self.inner.lock().unwrap().keys.clone();
+        let changes = keys.iter().map(|k| (key_name(k), true)).collect::<Vec<_>>();
+        self.change_keys(&changes);
+        self.check()?;
         let result = action();
-        let early = child.try_wait()?;
-        Self::release(child)?;
-        anyhow::ensure!(early.is_none(), "wtype: прервано движение {keys:?}");
+        let status = self.check();
+        Self::replace_keys(
+            &mut self.inner.lock().unwrap(),
+            if result.is_ok() && status.is_ok() {
+                previous
+            } else {
+                vec![]
+            },
+        )?;
+        status?;
         result
     }
 
+    pub fn walking(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .keys
+            .iter()
+            .any(|k| matches!(k.as_str(), "w" | "a" | "s" | "d"))
+    }
+
     pub fn key_down(&self, raw_key: &str) {
-        let key = key_name(raw_key);
-        let mut g = self.inner.lock().unwrap();
-        if g.held.contains_key(&key) {
-            return;
-        }
-        match Self::hold_command(&[raw_key]).spawn() {
-            Ok(child) => {
-                g.held.insert(key, child);
-            }
-            Err(e) => g.error = Some(format!("wtype: {key}: {e}")),
-        }
+        self.change_keys(&[(key_name(raw_key), true)]);
     }
 
     pub fn key_up(&self, raw_key: &str) {
-        let key = key_name(raw_key);
-        let mut g = self.inner.lock().unwrap();
-        if let Some(child) = g.held.remove(&key) {
-            if let Err(e) = Self::release(child) {
-                g.error = Some(format!("{key}: {e}"));
-            }
-        }
+        self.change_keys(&[(key_name(raw_key), false)]);
     }
 
     pub fn key_press(&self, raw_key: &str) {
@@ -586,14 +688,8 @@ impl Input {
 
     pub fn release_all(&self) {
         let mut g = self.inner.lock().unwrap();
-        let mut held = std::mem::take(&mut g.held);
-        for child in held.values_mut() {
-            drop(child.stdin.take());
-        }
-        for (key, child) in held {
-            if let Err(e) = Self::release(child) {
-                g.error = Some(format!("{key}: {e}"));
-            }
+        if let Err(e) = Self::replace_keys(&mut g, vec![]) {
+            g.error = Some(format!("wtype: {e}"));
         }
         if let Some(m) = g.mouse.as_mut() {
             for b in ["left", "right", "middle"] {
@@ -605,34 +701,25 @@ impl Input {
     /// Parse and execute an AHK Send string, e.g. `"{w down}{e 2}"` or
     /// `"{Click 120 340 0}"`.
     pub fn send_string(&self, s: &str) {
-        let chars: Vec<char> = s.chars().collect();
-        let mut i = 0usize;
-        let mut plain = String::new();
-        while i < chars.len() {
-            match chars[i] {
-                '{' => {
-                    if !plain.is_empty() {
-                        self.send_plain(&plain);
-                        plain.clear();
-                    }
-                    if let Some(rel_end) = chars[i..].iter().position(|&c| c == '}') {
-                        let end = i + rel_end;
-                        let inside: String = chars[i + 1..end].iter().collect();
-                        self.send_token(&inside);
-                        i = end + 1;
-                    } else {
-                        i += 1;
-                    }
+        let mut rest = s;
+        while !rest.is_empty() {
+            if let Some((changes, tail)) = movement_prefix(rest) {
+                self.change_keys(&changes);
+                rest = tail;
+            } else if let Some(tail) = rest.strip_prefix('{') {
+                if let Some((token, next)) = tail.split_once('}') {
+                    self.send_token(token);
+                    rest = next;
+                } else {
+                    rest = tail;
                 }
-                '}' => i += 1,
-                c => {
-                    plain.push(c);
-                    i += 1;
-                }
+            } else if let Some(tail) = rest.strip_prefix('}') {
+                rest = tail;
+            } else {
+                let end = rest.find(['{', '}']).unwrap_or(rest.len());
+                self.send_plain(&rest[..end]);
+                rest = &rest[end..];
             }
-        }
-        if !plain.is_empty() {
-            self.send_plain(&plain);
         }
     }
 
@@ -839,6 +926,39 @@ impl Default for Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hold_waits_for_stdin_and_releases() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "sleep 0.02; dd bs=1 count=1 status=none >/dev/null; cat >/dev/null",
+        ])
+        .stdin(Stdio::piped());
+        let start = std::time::Instant::now();
+        let child = Input::start_hold(cmd).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(20));
+        Input::release(child).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a Wayland session with virtual-keyboard; sends no keys"]
+    fn wtype_empty_chord() {
+        let child = Input::start_hold(Input::hold_command(&[])).unwrap();
+        Input::release(child).unwrap();
+    }
+
+    #[test]
+    fn pattern_diagonal_and_jump() {
+        let (changes, rest) =
+            movement_prefix("{sc01e up}{sc011 down}{sc020 down}{space down}{sc034 2}").unwrap();
+        let keys = changed_keys(vec!["a".into()], &changes);
+        assert_eq!(keys, ["w", "d", "space"]);
+        assert_eq!(rest, "{sc034 2}");
+        let (changes, rest) = movement_prefix("{space up}{d up}{w down}{LButton down}").unwrap();
+        assert_eq!(changed_keys(keys, &changes), ["w"]);
+        assert_eq!(rest, "{LButton down}");
+    }
 
     #[test]
     fn diagonal_uses_one_keyboard_and_releases_both_keys() {

@@ -260,6 +260,12 @@ fn reset_hold(cfg: &mut Config, s: usize) {
         cfg.set(P, &format!("PlanterHarvestNow{s}"), "0");
     }
 }
+pub(super) fn gather_interrupt(cfg: &Config, now: i64) -> bool {
+    (1..=3).any(|s| {
+        cfg.get_bool(P, &format!("MPlanterGather{s}"), false) && harvest_due(cfg, s, now).is_some()
+    })
+}
+
 fn harvest_due(cfg: &Config, s: usize, now: i64) -> Option<Plant> {
     let get = |key: &str| cfg.get(P, &format!("{key}{s}")).unwrap_or("");
     let flag = |key: &str| cfg.get_bool(P, &format!("{key}{s}"), false);

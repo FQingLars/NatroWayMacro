@@ -1,7 +1,7 @@
 use super::*;
 pub mod blender;
 pub mod donation;
-mod memory;
+pub(super) mod memory;
 pub use memory::ITEMS as MATCH_ITEMS;
 mod events;
 pub(super) use events::Night;
@@ -150,17 +150,30 @@ impl Engine {
         self.donations(f)
     }
     fn visit(&mut self, name: &str, f: &FieldConfig, from_clock: bool) -> Result<()> {
+        self.collect_visit(name, f, from_clock, false)
+    }
+    pub(super) fn quest_ant(&mut self, f: &FieldConfig) -> Result<()> {
+        self.collect_visit("AntPass", f, false, true)
+    }
+    fn collect_visit(
+        &mut self,
+        name: &str,
+        f: &FieldConfig,
+        from_clock: bool,
+        quest: bool,
+    ) -> Result<()> {
         let path = route(name);
         let memory = name.ends_with("MemoryMatch");
         if memory && self.amulet()?.is_some() {
             bail!("Memory Match: закройте окно амулета")
         }
         let code = scripts::source(&self.cfg, &format!("paths/gtc-{path}"))?;
-        let challenge = name == "AntPass"
-            && self
-                .cfg
-                .get_or("Collect", "AntPassAction", "Pass")
-                .eq_ignore_ascii_case("Challenge");
+        let challenge = quest
+            || name == "AntPass"
+                && self
+                    .cfg
+                    .get_or("Collect", "AntPassAction", "Pass")
+                    .eq_ignore_ascii_case("Challenge");
         for attempt in 1..=if name == "Wreath" { 1 } else { 2 } {
             let shortcut = from_clock && attempt == 1;
             if name != "Wreath" && !shortcut {
@@ -192,7 +205,9 @@ impl Engine {
             if !pressed && !full && !cooldown {
                 continue;
             }
-            self.stamp(name)?;
+            if !memory {
+                self.stamp(name)?;
+            }
             if full {
                 self.ctl.report(format!("{name}: 10/10"));
             }
@@ -201,12 +216,24 @@ impl Engine {
             }
             if memory {
                 self.wait(1500.)?;
-                if !self.memory_match(&path)? {
-                    self.ctl.report(format!("{name}: поле не распознано"));
+                let result = self.memory_match(&path);
+                if matches!(result, Ok(false)) {
+                    self.defer_match(name)?;
+                    self.ctl.report(format!(
+                        "{name}: после E не найден заголовок игры · повтор через 5 мин"
+                    ));
+                } else {
+                    self.stamp(name)?;
+                    result?;
                 }
             } else if challenge {
+                // A normal Collect run can satisfy the quest earlier in this rotation.
+                self.cfg.set("Quests", "LastQuestAnt", unix().to_string());
+                self.cfg.save_if_dirty()?;
                 self.wait(500.)?;
                 self.ant_challenge()?;
+                self.cfg.set("Quests", "LastQuestAnt", unix().to_string());
+                self.cfg.save_if_dirty()?;
             } else if name == "Clock" && due(&self.cfg, "Stockings", 3580, unix()) {
                 self.visit("Stockings", f, true)?;
             } else {
@@ -215,10 +242,28 @@ impl Engine {
             return Ok(());
         }
         self.ctl.stats.lock().unwrap().missed += 1;
-        if !matches!(name, "NightMemoryMatch" | "Wreath") {
+        if memory {
+            self.defer_match(name)?;
+            self.ctl.report(format!(
+                "{name}: не найдено приглашение E · повтор через 5 мин"
+            ));
+        } else if name != "Wreath" {
             self.stamp(name)?
         }
         Ok(())
+    }
+    fn defer_match(&mut self, name: &str) -> Result<()> {
+        let delay = COLLECT
+            .iter()
+            .find(|(k, _)| *k == name)
+            .context("Memory Match cooldown")?
+            .1;
+        self.cfg.set(
+            "Collect",
+            &format!("Last{name}"),
+            (unix() - delay + 300).to_string(),
+        );
+        self.cfg.save_if_dirty()
     }
     pub(super) fn wreath(&mut self, f: &FieldConfig) -> Result<()> {
         if due(&self.cfg, "Wreath", 1800, unix()) {

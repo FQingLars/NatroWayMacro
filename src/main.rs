@@ -15,8 +15,11 @@ use config::Config;
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let cmd = args.next();
+    let base = std::env::var_os("NATRO_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(config::resolve_base_dir);
     match cmd.as_deref() {
-        Some("--check-capture") => return engine::check_capture(),
+        Some("--check-capture") => return engine::check_capture(&base),
         Some("--check-portals") => return capture::check_portals(),
         Some("--convert") => {
             let path = args.next().context("--convert FILE.ahk")?;
@@ -52,9 +55,6 @@ fn main() -> Result<()> {
         None | Some("--migrate") => (),
         _ => bail!("Unknown argument; see --help"),
     }
-    let base = std::env::var_os("NATRO_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(config::resolve_base_dir);
     let mut cfg = Config::load(config::default_config_path(&base))?;
     cfg.ensure_defaults();
     if cmd.is_some() {

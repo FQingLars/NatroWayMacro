@@ -42,6 +42,7 @@ impl Engine {
             }
             let mut last_seen = start;
             'attack: loop {
+                self.hotbar("Attacking")?;
                 let cycle = Instant::now();
                 let mut offset = 0f64;
                 for i in 0..=61 {

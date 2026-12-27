@@ -41,21 +41,34 @@ pub fn interpreter(cfg: &Config, f: &FieldConfig) -> Interpreter {
         vm.set_num(k, cfg.get_f64("Settings", k, d));
     }
     vm.set_str("MoveMethod", cfg.get_or("Settings", "MoveMethod", "Cannon"));
-    vm.set_str("FieldName", &f.name);
-    for (name, values) in crate::config::GATHER_SLOT_DEFAULTS {
-        let key = crate::config::gather_key(name, f.slot);
-        let value = cfg.get("Gather", &key).unwrap_or(values[f.slot - 1]);
-        let var = key.trim_end_matches(char::is_numeric);
-        if let Ok(n) = value.parse::<f64>() {
-            vm.set_num(var, n);
-        } else {
-            vm.set_str(var, value);
-        }
+    // Quests, planters and boosters can replace a slot for a single trip.
+    for (var, value) in [
+        ("FieldName", &f.name),
+        ("FieldPattern", &f.pattern),
+        ("FieldPatternSize", &f.pattern_size),
+        ("FieldRotateDirection", &f.rotate_direction),
+        ("FieldReturnType", &f.return_type),
+        ("FieldSprinklerLoc", &f.sprinkler_loc),
+    ] {
+        vm.set_str(var, value);
+    }
+    for (var, value) in [
+        ("FieldPatternReps", f.pattern_reps as f64),
+        ("FieldPatternShift", f.pattern_shift as u8 as f64),
+        ("FieldPatternInvertFB", f.invert_fb as u8 as f64),
+        ("FieldPatternInvertLR", f.invert_lr as u8 as f64),
+        ("FieldRotateTimes", f.rotate_times as f64),
+        ("FieldUntilMins", f.until_mins),
+        ("FieldUntilPack", f.until_pack),
+        ("FieldSprinklerDist", f.sprinkler_dist),
+        ("FieldDriftCheck", f.drift_check as u8 as f64),
+    ] {
+        vm.set_num(var, value);
     }
     vm.set_num("reps", f.pattern_reps as f64);
     vm.set_num(
         "size",
-        match f.pattern_size.as_str() {
+        match f.pattern_size.to_ascii_uppercase().as_str() {
             "XS" => 0.25,
             "S" => 0.5,
             "L" => 1.5,
@@ -167,7 +180,20 @@ pub fn verify() -> Result<usize> {
                 cfg.set("Settings", "MoveMethod", method);
                 cfg.set("Settings", "HiveBees", if slot == 1 { "10" } else { "50" });
                 let mut trace = Trace::default();
-                let mut vm = interpreter(&cfg, &cfg.field_slot(1));
+                let mut field = cfg.field_slot(1);
+                if name.starts_with("patterns/") {
+                    field.pattern = name.split_once('/').unwrap().1.into();
+                    field.pattern_size = ["XS", "S", "M", "L", "XL", "M"][slot - 1].into();
+                    field.invert_fb = slot % 2 == 0;
+                    field.invert_lr = method == "Walk";
+                    if slot == 6 {
+                        field.name = "Pine Tree".into();
+                        field.rotate_times = 1;
+                        field.rotate_direction = "Left".into();
+                        field.sprinkler_loc = "Upper Left".into();
+                    }
+                }
+                let mut vm = interpreter(&cfg, &field);
                 if let Err(e) = vm.execute(&program, &mut trace) {
                     errors.push(format!("{name}: {e:#}"));
                     break;
@@ -175,7 +201,7 @@ pub fn verify() -> Result<usize> {
                 #[cfg(test)]
                 if let Some(original) = &original {
                     let mut reference = Trace::default();
-                    interpreter(&cfg, &cfg.field_slot(1)).run(original, &mut reference)?;
+                    interpreter(&cfg, &field).run(original, &mut reference)?;
                     assert_eq!(trace.0, reference.0, "{name} {method} {slot}");
                 }
                 if trace.0.is_empty() {

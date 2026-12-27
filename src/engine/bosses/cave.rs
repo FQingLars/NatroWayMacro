@@ -54,9 +54,10 @@ impl Engine {
         self.input.send_string("{sc033 2}{sc151 3}");
         Ok(confirmed)
     }
-    fn fight_bear(&self) -> Result<bool> {
+    fn fight_bear(&mut self) -> Result<bool> {
         self.input.send_string("{sc149 3}");
         for _ in 0..120 {
+            self.hotbar("Attacking")?;
             for _ in 0..15 {
                 let f = self.frame()?;
                 let top = walk::crop_frame(&f, 0, 0, f.width as usize, f.height as usize / 3);
@@ -85,9 +86,10 @@ impl Engine {
         }
         Ok(false)
     }
-    fn fight_king(&self) -> Result<bool> {
+    fn fight_king(&mut self) -> Result<bool> {
         self.wait(2000.)?;
         for i in 0..307 {
+            self.hotbar("Attacking")?;
             if self.boss_message("king", 25)? || self.amulet()?.is_some() {
                 if i >= 7 {
                     self.input.key_press("sc034");

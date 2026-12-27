@@ -242,6 +242,48 @@ const STANDARD: &[Defaults] = &[
 ];
 
 /// Set the selected field and its standard defaults for a Gather slot.
+const KEYS: &[(&str, &str)] = &[
+    ("FieldPattern", "pattern"),
+    ("FieldPatternSize", "size"),
+    ("PatternReps", "width"),
+    ("PatternShift", "shiftlock"),
+    ("PatternInvertFB", "invertFB"),
+    ("PatternInvertLR", "invertLR"),
+    ("RotateDirection", "camera"),
+    ("RotateTimes", "turns"),
+    ("UntilMins", "gathertime"),
+    ("UntilPack", "percent"),
+    ("ReturnType", "convert"),
+    ("SprinklerLoc", "sprinkler"),
+    ("SprinklerDist", "distance"),
+    ("DriftCheck", "drift"),
+];
+
+pub fn save(cfg: &mut Config, slot: usize) {
+    let field = cfg.field_slot(slot).name;
+    if !STANDARD.iter().any(|d| d.name.eq_ignore_ascii_case(&field)) {
+        return;
+    }
+    for &(key, k) in KEYS {
+        if let Some(value) = cfg
+            .get("Gather", &crate::config::gather_key(key, slot))
+            .map(str::to_owned)
+        {
+            cfg.set(&format!("Field:{field}"), k, value);
+        }
+    }
+}
+
+pub fn import(cfg: &mut Config, source: &Config) {
+    for d in STANDARD.iter() {
+        for &(_, k) in KEYS {
+            if let Some(v) = source.get(d.name, k) {
+                cfg.set(&format!("Field:{}", d.name), k, v);
+            }
+        }
+    }
+}
+
 /// Slot follows the GUI/config convention and is one-based (1..=3).
 /// Unrecognized field names are retained as the selected name without changing
 /// the slot's other settings.
@@ -258,22 +300,23 @@ pub fn apply(cfg: &mut Config, slot: usize, field: &str) {
         return;
     };
 
-    for (key, value) in [
-        ("FieldPattern", d.pattern),
-        ("FieldPatternSize", d.size),
-        ("PatternReps", d.reps),
-        ("PatternShift", d.shift_lock),
-        ("PatternInvertFB", d.invert_fb),
-        ("PatternInvertLR", d.invert_lr),
-        ("RotateDirection", d.camera),
-        ("RotateTimes", d.turns),
-        ("UntilMins", d.gather_time),
-        ("UntilPack", d.percent),
-        ("ReturnType", d.convert),
-        ("SprinklerLoc", d.sprinkler),
-        ("SprinklerDist", d.distance),
-        ("DriftCheck", d.drift),
-    ] {
+    for (&(key, k), default) in KEYS.iter().zip([
+        d.pattern,
+        d.size,
+        d.reps,
+        d.shift_lock,
+        d.invert_fb,
+        d.invert_lr,
+        d.camera,
+        d.turns,
+        d.gather_time,
+        d.percent,
+        d.convert,
+        d.sprinkler,
+        d.distance,
+        d.drift,
+    ]) {
+        let value = cfg.get_or(&format!("Field:{}", d.name), k, default);
         cfg.set("Gather", &crate::config::gather_key(key, slot), value);
     }
 }
@@ -281,6 +324,25 @@ pub fn apply(cfg: &mut Config, slot: usize, field: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_pattern_survives_switch_and_loads_in_other_slot() {
+        let mut c = Config::default();
+        c.ensure_defaults();
+        apply(&mut c, 1, "Mushroom");
+        c.set("Gather", "FieldPattern1", "Diamonds");
+        c.set("Gather", "FieldDriftCheck1", "1");
+        save(&mut c, 1);
+        apply(&mut c, 1, "Rose");
+        apply(&mut c, 2, "Mushroom");
+        assert_eq!(c.field_slot(2).pattern, "Diamonds");
+        assert!(c.field_slot(2).drift_check);
+        let mut source = Config::default();
+        source.parse_ini("[Mushroom]\npattern=Slimline\nwidth=7\n");
+        import(&mut c, &source);
+        apply(&mut c, 1, "Mushroom");
+        assert_eq!(c.field_slot(1).pattern, "Slimline");
+        assert_eq!(c.field_slot(1).pattern_reps, 7);
+    }
 
     #[test]
     fn applies_every_standard_default() {

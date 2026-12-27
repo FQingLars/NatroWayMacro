@@ -2,6 +2,7 @@ use super::*;
 mod cave;
 mod crab;
 mod stump;
+pub(super) use stump::active_honey;
 
 pub const LIST: [(&str, &str, i64); 5] = [
     ("TunnelBear", "Tunnel Bear", 172800),

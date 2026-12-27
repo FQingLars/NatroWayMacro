@@ -3,9 +3,12 @@ use crate::bugs::{Bug, BUGS};
 
 // Each monster group shares a cooldown, even when it spans several fields.
 fn ready_at(cfg: &Config, bug: &Bug) -> Option<i64> {
-    if !cfg.get_bool("Collect", bug.check, false)
-        || cfg.get_int("Settings", "HiveBees", 50) < bug.bees
-    {
+    cfg.get_bool("Collect", bug.check, false)
+        .then(|| respawn(cfg, bug))
+        .flatten()
+}
+pub(super) fn respawn(cfg: &Config, bug: &Bug) -> Option<i64> {
+    if cfg.get_int("Settings", "HiveBees", 50) < bug.bees {
         return None;
     }
     let reduction = cfg.get_int("Collect", "MonsterRespawnTime", 0).clamp(0, 40);
@@ -68,12 +71,15 @@ pub(super) fn health_bar(rgba: &[u8], width: usize, damaged_only: bool) -> bool 
 }
 
 impl Engine {
-    fn wait_health(&self, visible: bool) -> Result<bool> {
+    fn wait_health(&mut self, visible: bool) -> Result<bool> {
         let mut consecutive = 0;
         let mut previous = None;
         let timeout = if visible { 3 } else { 60 };
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(timeout) {
+            if !visible {
+                self.hotbar("Attacking")?;
+            }
             self.check()?;
             let frame = self.frame()?;
             if previous != Some(frame.seq) {
@@ -135,10 +141,24 @@ impl Engine {
     }
 
     pub(super) fn bugrun(&mut self, base: &FieldConfig) -> Result<()> {
+        self.bug_groups(base, None)
+    }
+    pub(super) fn bug_groups(
+        &mut self,
+        base: &FieldConfig,
+        requested: Option<&[&str]>,
+    ) -> Result<()> {
         let now = unix();
         let due: Vec<_> = BUGS
             .iter()
-            .filter(|b| ready_at(&self.cfg, b).is_some_and(|t| t <= now))
+            .filter(|b| {
+                match requested {
+                    None => ready_at(&self.cfg, b),
+                    Some(groups) if groups.contains(&b.check) => respawn(&self.cfg, b),
+                    _ => None,
+                }
+                .is_some_and(|t| t <= now)
+            })
             .collect();
         for (i, bug) in due.iter().enumerate() {
             // Clover and Pineapple each host two groups. Use either group's

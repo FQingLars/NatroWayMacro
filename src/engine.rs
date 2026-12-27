@@ -9,12 +9,19 @@ use crate::{
     walk::{self, CancelFlag},
 };
 use anyhow::{bail, ensure, Context, Result};
+pub mod boost;
 pub mod bosses;
 pub mod collect;
 mod combat;
+mod gather;
+use gather::End;
 mod growth;
 mod hive;
+mod navigation;
 pub mod planters;
+mod quests;
+pub mod recovery;
+mod vicious;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -30,6 +37,11 @@ pub struct Control {
 }
 #[derive(Default)]
 pub struct Stats {
+    pub arrival: Option<(String, String)>,
+    pub journal: crate::config::Section,
+    pub vicious_kills: Option<i64>,
+    pub reconnects: u32,
+    pub recoveries: u32,
     pub fields: u32,
     pub collected: u32,
     pub bosses: u32,
@@ -58,6 +70,7 @@ fn reports_between_gui_frames() {
     assert!(ctl.take_reports().is_empty());
 }
 struct Engine {
+    recovery: recovery::Recovery,
     night: std::cell::Cell<collect::Night>,
     last_booster: Option<&'static str>,
     cfg: Config,
@@ -116,10 +129,15 @@ fn due(cfg: &Config, name: &str, delay: i64, now: i64) -> bool {
         && now.saturating_sub(cfg.get_int("Collect", &format!("Last{name}"), 1)) > delay
 }
 struct PackMonitor {
+    pack_after: Instant,
+    camera: [i32; 2],
+    manual: bool,
     target: f64,
     next: Instant,
     samples: std::collections::VecDeque<u8>,
-    full: bool,
+    end: Option<End>,
+    idle: u8,
+    last_seq: Option<u64>,
     field: String,
 }
 impl PackMonitor {
@@ -128,11 +146,17 @@ impl PackMonitor {
             self.samples.pop_front();
         }
         self.samples.push_back(sample);
-        let average = (self.samples.iter().map(|&v| v as f64).sum::<f64>()
-            / self.samples.len() as f64)
-            .round();
-        self.full = self.target > 0. && average >= self.target;
+        let average = self.average();
+        if Instant::now() >= self.pack_after
+            && self.target > 0.
+            && average >= (self.target - 2.).max(1.)
+        {
+            self.end = Some(End::Pack);
+        }
         average
+    }
+    fn average(&self) -> f64 {
+        (self.samples.iter().map(|&v| v as f64).sum::<f64>() / self.samples.len() as f64).round()
     }
 }
 fn backpack(rgb: &[u8]) -> u8 {
@@ -205,6 +229,18 @@ fn next_booster(
     if BOOSTERS.iter().any(|(name, _)| elapsed(name) <= gap) {
         return None;
     }
+    if cfg.get_bool("Boost", "BoostChaserCheck", false)
+        && cfg.get_bool("Boost", "CoconutBoosterCheck", false)
+        && cfg.get_bool("Collect", "CoconutDisCheck", false)
+    {
+        let age = now.saturating_sub(cfg.get_int("Collect", "LastCoconutDis", 1));
+        if age <= gap {
+            return None;
+        }
+        if age > 14400 {
+            return Some(("Coconut", &["Coconut"]));
+        }
+    }
     let mut order = Vec::new();
     for i in 1..=3 {
         let value = cfg
@@ -268,16 +304,22 @@ fn boost_icon(bar: &crate::image::Image, icon: &crate::image::Image) -> bool {
     })
 }
 impl Engine {
-    fn boosted_field(&self, base: &FieldConfig) -> Result<FieldConfig> {
+    fn boosted_field(&self, base: &FieldConfig) -> Result<Option<FieldConfig>> {
         if self.cfg.get_bool("Boost", "BoostChaserCheck", false) {
             let frame = self.frame()?;
             let bar = walk::crop_frame(&frame, 0, self.offset + 36, frame.width as usize, 38);
-            for (_, fields) in BOOSTERS {
+            for fields in [
+                &["Coconut"][..],
+                BOOSTERS[1].1,
+                BOOSTERS[2].1,
+                BOOSTERS[0].1,
+                &["Mountain Top"][..],
+            ] {
                 for field in fields {
                     let id = field.replace(' ', "");
                     if self
                         .cfg
-                        .get_bool("Boost", &format!("{id}BoosterCheck"), true)
+                        .get_bool("Boost", &format!("{id}BoosterCheck"), id != "Coconut")
                         && self
                             .assets
                             .group("boost", &format!("{id}1"))
@@ -285,19 +327,31 @@ impl Engine {
                     {
                         let mut temporary = self.cfg.clone();
                         crate::field_defaults::apply(&mut temporary, base.slot, field);
-                        return Ok(temporary.field_slot(base.slot));
+                        return Ok(Some(temporary.field_slot(base.slot)));
                     }
                 }
             }
         }
-        Ok(base.clone())
+        Ok(None)
     }
     fn boost(&mut self, f: &FieldConfig) -> Result<()> {
         let Some((name, fields)) = next_booster(&self.cfg, self.last_booster, unix()) else {
             return Ok(());
         };
-        let code = scripts::source(&self.cfg, &format!("paths/gtb-{name}"))?;
-        let key = format!("Last{name}Boost");
+        self.use_booster(f, name, fields)
+    }
+    fn use_booster(
+        &mut self,
+        f: &FieldConfig,
+        name: &'static str,
+        fields: &'static [&'static str],
+    ) -> Result<()> {
+        let (route, key) = if name == "Coconut" {
+            ("paths/gtc-coconutdis".into(), "LastCoconutDis".into())
+        } else {
+            (format!("paths/gtb-{name}"), format!("Last{name}Boost"))
+        };
+        let code = scripts::source(&self.cfg, &route)?;
         for attempt in 1..=2 {
             self.reset()?;
             self.ctl.report(format!("Boost: {name} · {attempt}/2"));
@@ -307,7 +361,9 @@ impl Engine {
                 continue;
             }
             self.moving(100., &["e"], true)?;
-            self.last_booster = Some(name);
+            if name != "Coconut" {
+                self.last_booster = Some(name);
+            }
             self.cfg.set("Collect", &key, unix().to_string());
             self.cfg.write()?;
             self.wait(1000.)?;
@@ -344,8 +400,14 @@ impl Engine {
                 .report(format!("Boost: {name} · поле не распознано"));
             return Ok(());
         }
-        self.last_booster = Some(name);
-        self.cfg.set("Collect", &key, (unix() - 1500).to_string());
+        if name != "Coconut" {
+            self.last_booster = Some(name);
+        }
+        self.cfg.set(
+            "Collect",
+            &key,
+            (unix() - if name == "Coconut" { 7200 } else { 1500 }).to_string(),
+        );
         self.ctl
             .report(format!("Boost: {name} · кнопка E не найдена"));
         self.cfg.write()
@@ -361,27 +423,46 @@ impl Engine {
         let Some(m) = state.as_mut() else {
             return false;
         };
-        if !m.full && Instant::now() >= m.next {
+        if m.end.is_none() && Instant::now() >= m.next {
             m.next = Instant::now() + Duration::from_secs(1);
-            if self.collect_interrupt() {
-                m.full = true;
+            if let Some(reason) = self.collect_interrupt() {
+                m.end = Some(reason);
                 return true;
             }
-            if let Ok(p) = self.pack() {
-                let avg = m.push(p);
-                self.ctl.report(format!("Сбор: {} · {avg}%", m.field));
+            if m.manual && planters::gather_interrupt(&self.cfg, unix()) {
+                m.end = Some(End::Harvest);
+                return true;
+            }
+            if let Ok(frame) = self.frame() {
+                if m.last_seq != Some(frame.seq) {
+                    m.last_seq = Some(frame.seq);
+                    if let Ok(p) = self.frame_pack(&frame) {
+                        let avg = m.push(p);
+                        m.activity(bosses::active_honey(
+                            &frame,
+                            self.offset,
+                            self.cfg.get_int("Settings", "HiveBees", 50),
+                        ));
+                        self.ctl.report(format!("Сбор: {} · {avg}%", m.field));
+                    }
+                }
             }
         }
-        m.full
+        m.end.is_some()
     }
     fn frame(&self) -> Result<Arc<Frame>> {
-        self.capture
+        let frame = self
+            .capture
             .frame()
-            .filter(|f| f.captured_at.elapsed() < Duration::from_secs(3))
-            .context("Нет свежего кадра от портала")
+            .filter(|f| f.captured_at.elapsed() < Duration::from_secs(3));
+        self.observe(frame.as_deref())?;
+        frame.context("Нет свежего кадра от портала")
     }
     fn pack(&self) -> Result<u8> {
         let f = self.frame()?;
+        self.frame_pack(&f)
+    }
+    fn frame_pack(&self, f: &Frame) -> Result<u8> {
         let x = f.width / 2 + 62;
         let y = self.offset + 6;
         ensure!(
@@ -503,11 +584,25 @@ impl Engine {
         self.ctl.report("Сброс персонажа");
         for key in ["sc001", "sc013", "sc01c"] {
             self.check()?;
+            if key == "sc01c" {
+                self.recovery.expect_reset();
+            }
             self.input.key_press(key);
             self.wait(250.)?;
         }
         self.wait(3800.)?;
         self.set_shift_lock(false)?;
+        if self.recovery.retrying() {
+            self.ctl
+                .report("Повтор маршрута · восстановление наклона камеры");
+            for (key, n) in [("sc151", 10), ("sc149", 7)] {
+                for _ in 0..n {
+                    self.check()?;
+                    self.input.key_press(key);
+                    self.wait(50.)?;
+                }
+            }
+        }
         self.ctl.report("Проверка улья после сброса");
         for _ in 0..30 {
             if self.visible("makehoney")? || self.visible("colhey")? {
@@ -516,7 +611,10 @@ impl Engine {
             self.wait(100.)?;
         }
         self.ctl.report("Поиск сот · поворот камеры");
-        for step in 0..18 {
+        self.align_hive(false)
+    }
+    fn align_hive(&self, whirligig: bool) -> Result<()> {
+        for step in (if whirligig { 2 } else { 0 })..18 {
             if step > 0 {
                 self.input
                     .send_string(if step == 1 { "{sc034 4}" } else { "{sc034}" });
@@ -532,7 +630,10 @@ impl Engine {
                 }
             }
         }
-        bail!("После сброса не вижу улей: проверьте, что улей занят, а Sober в фокусе")
+        if whirligig {
+            return self.reset();
+        }
+        self.route_failure("После сброса не вижу улей: проверьте, что улей занят, а Sober в фокусе")
     }
     fn cannon(&self) -> Result<()> {
         self.input.move_to(350., (self.offset + 100) as f64);
@@ -574,10 +675,15 @@ impl Engine {
                 self.moving(1.5, &["a"], false)?;
             }
         }
-        bail!("Не найдена красная пушка за 2 попытки. Проверьте Hive slot, Move speed и Shift Lock")
+        self.route_failure(
+            "Не найдена красная пушка за 2 попытки. Проверьте Hive slot, Move speed и Shift Lock",
+        )
     }
     fn run_script(&mut self, code: &crate::ahk::Program, f: &FieldConfig) -> Result<()> {
-        scripts::interpreter(&self.cfg, f).execute(code, self)?;
+        self.recovery.motion.borrow_mut().script(true);
+        let result = scripts::interpreter(&self.cfg, f).execute(code, self);
+        self.recovery.motion.borrow_mut().script(false);
+        result?;
         Ok(())
     }
     fn locate(&self, frame: &Frame) -> Result<Option<(usize, usize)>> {
@@ -591,6 +697,7 @@ impl Engine {
         // Search an 11x11 grid from the centre. Overlap tiles by the template size.
         for ring in 0i32..=5 {
             self.check()?;
+            let mut nearest = None;
             for dy in -ring..=ring {
                 for dx in -ring..=ring {
                     if dx.abs().max(dy.abs()) != ring {
@@ -611,69 +718,24 @@ impl Engine {
                             ((row + 1) * h / 11 + bm.height - 2) as i32,
                             50,
                         ) {
-                            return Ok(Some((x, y + 75)));
+                            let point = (x + bm.width / 2, y + y0 + bm.height / 2);
+                            let distance = point.0.abs_diff(w / 2).pow(2)
+                                + point.1.abs_diff(frame.height as usize / 2).pow(2);
+                            if nearest.is_none_or(|(best, _)| distance < best) {
+                                nearest = Some((distance, point));
+                            }
                         }
                     }
                 }
+            }
+            if let Some((_, pos)) = nearest {
+                return Ok(Some(pos));
             }
         }
         Ok(None)
     }
     fn drift(&self) -> Result<()> {
-        let start = Instant::now();
-        let mut held = Vec::new();
-        let mut seq = 0;
-        let mut missing = None;
-        while start.elapsed() < Duration::from_secs(6) {
-            let frame = self.frame()?;
-            if frame.seq == seq {
-                self.wait(20.)?;
-                continue;
-            }
-            seq = frame.seq;
-            let Some((x, y)) = self.locate(&frame)? else {
-                if held.is_empty() && missing.is_none() {
-                    break;
-                }
-                for key in held.drain(..) {
-                    self.input.key_up(key);
-                }
-                if missing.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(500)
-                {
-                    break;
-                }
-                self.wait(20.)?;
-                continue;
-            };
-            missing = None;
-            let mut keys = Vec::new();
-            for (pos, dim, low, high) in [(x, frame.width, "a", "d"), (y, frame.height, "w", "s")] {
-                if pos < (dim as f64 / 2.14) as usize {
-                    keys.push(low);
-                } else if pos > (dim as f64 / 1.88) as usize {
-                    keys.push(high);
-                }
-            }
-            if keys.is_empty() {
-                break;
-            }
-            for &key in &held {
-                if !keys.contains(&key) {
-                    self.input.key_up(key);
-                }
-            }
-            for &key in &keys {
-                if !held.contains(&key) {
-                    self.input.key_down(key);
-                }
-            }
-            held = keys;
-            self.wait(20.)?;
-        }
-        for key in held {
-            self.input.key_up(key);
-        }
-        Ok(())
+        self.drift_correction()
     }
     fn sprinkler(&self, f: &FieldConfig) -> Result<()> {
         let typ = self.cfg.get_or("Settings", "SprinklerType", "Supreme");
@@ -761,7 +823,7 @@ impl Engine {
                     return Ok(());
                 }
             }
-            bail!("Не удалось поставить спринклер")
+            return self.route_failure("Не удалось поставить спринклер");
         };
         jump()?;
         for key in [down, right, up].into_iter().take(match typ.as_str() {
@@ -780,7 +842,15 @@ impl Engine {
             _ => self.moving(1000. * factor, &[left], true),
         }
     }
-    fn cycle(&mut self, f: &FieldConfig) -> Result<()> {
+    fn cycle(
+        &mut self,
+        f: &FieldConfig,
+        quest_limit: Option<i64>,
+        allow_boost: bool,
+        boosted: bool,
+        quest_index: Option<usize>,
+        manual: bool,
+    ) -> Result<()> {
         let path = f.path_name();
         let travel = scripts::source(&self.cfg, &format!("paths/gtf-{path}"))?;
         let pattern = scripts::source(&self.cfg, &format!("patterns/{}", f.pattern))?;
@@ -802,14 +872,24 @@ impl Engine {
                 && f.rotate_times <= 16,
             "Invalid gather settings"
         );
+        if allow_boost {
+            self.auto_booster(f)?;
+        }
         self.reset()?;
         self.ctl.report(format!("Маршрут: {}", f.name));
         self.run_script(&travel, f)?;
+        self.recovery.in_field(true);
+        self.verify_arrival(f)?;
         self.update_growth(&f.name, false)?;
         self.sprinkler(f)?;
-        let rot = match f.rotate_direction.as_str() {
-            "Left" => Some(("sc033", "sc034")),
-            "Right" => Some(("sc034", "sc033")),
+        self.check_placement()?;
+        if allow_boost {
+            self.auto_items(f)?;
+            self.hotbar("GatherStart")?;
+        }
+        let rot = match f.rotate_direction.to_ascii_lowercase().as_str() {
+            "left" => Some(("sc033", "sc034")),
+            "right" => Some(("sc034", "sc033")),
             _ => None,
         };
         if let Some((key, _)) = rot {
@@ -818,51 +898,135 @@ impl Engine {
         }
         self.input.move_to(350., (self.offset + 100) as f64);
         self.set_shift_lock(f.pattern_shift)?;
-        if !self.cfg.get_bool("Settings", "DisableToolUse", false) {
-            self.input.mouse_down("left");
-        }
-        *self.monitor.get_mut() = Some(PackMonitor {
-            target: f.until_pack,
-            next: Instant::now(),
-            samples: Default::default(),
-            full: false,
-            field: f.name.clone(),
-        });
+        let mut monitor = PackMonitor::new(f.until_pack, f.name.clone());
+        monitor.manual = manual;
+        *self.monitor.get_mut() = Some(monitor);
+        let mut growth_check = Instant::now() + Duration::from_secs(120);
         let gathering = Instant::now();
         let duration = Duration::from_secs_f64(f.until_mins * 60.);
+        let duration = quest_limit.map_or(duration, |t| {
+            duration.min(Duration::from_secs((t - unix()).max(0) as u64))
+        });
         self.deadline = Some(gathering + combat::gather_limit(&self.cfg, unix(), duration));
-        let result = (|| -> Result<()> {
-            loop {
-                self.run_script(&pattern, f)?;
-                if f.drift_check
-                    && !f.pattern.eq_ignore_ascii_case("Stationary")
-                    && self.cfg.get("Settings", "SprinklerType") == Some("Supreme")
-                {
-                    self.drift()?;
+        let mut next_tick = Instant::now();
+        let mut quest_check = gathering + Duration::from_secs(5);
+        let mut reason = End::Time;
+        let result = loop {
+            let result = (|| -> Result<()> {
+                loop {
+                    self.check()?;
+                    if boosted
+                        && gathering.elapsed() >= Duration::from_secs(900)
+                        && !self.has_boost(&f.name)?
+                    {
+                        reason = End::Boost;
+                        break;
+                    }
+                    if manual && Instant::now() >= growth_check {
+                        self.update_growth(&f.name, false)?;
+                        growth_check = Instant::now() + Duration::from_secs(120);
+                    }
+                    if let Some(i) = quest_index.filter(|_| Instant::now() >= quest_check) {
+                        if self.quest_changed(i, f)? {
+                            reason = End::Quest;
+                            break;
+                        }
+                        quest_check = Instant::now() + Duration::from_secs(5);
+                    }
+                    if Instant::now() >= next_tick {
+                        self.hotbar(if allow_boost { "Gathering" } else { "Always" })?;
+                        if allow_boost {
+                            self.auto_items(f)?;
+                        }
+                        next_tick = Instant::now() + Duration::from_secs(1);
+                    }
+                    if !f.pattern_shift {
+                        self.input.move_to(350., (self.offset + 100) as f64);
+                    }
+                    let tool = !self.cfg.get_bool("Settings", "DisableToolUse", false);
+                    if tool {
+                        self.input.mouse_down("left");
+                    }
+                    self.run_script(&pattern, f)?;
+                    if tool {
+                        self.input.mouse_up("left");
+                    }
+                    if f.drift_check
+                        && !f.pattern.eq_ignore_ascii_case("Stationary")
+                        && self.cfg.get("Settings", "SprinklerType") == Some("Supreme")
+                    {
+                        if tool {
+                            self.input.mouse_down("left");
+                        }
+                        self.drift()?;
+                        if tool {
+                            self.input.mouse_up("left");
+                        }
+                    }
+                    self.wait(10.)?;
                 }
-                self.wait(10.)?;
+                Ok(())
+            })();
+            self.input.release_all();
+            if result.as_ref().is_err_and(ahk::is_cancelled) {
+                match self.micro_converter(f) {
+                    Ok(true) => continue,
+                    Ok(false) => (),
+                    Err(e) => break Err(e),
+                }
             }
-        })();
-        self.input.release_all();
+            break result;
+        };
         self.ctl.stats.lock().unwrap().gather += gathering.elapsed();
-        let elapsed = self.deadline.take().unwrap() <= Instant::now()
-            || self.monitor.get_mut().as_ref().is_some_and(|m| m.full);
-        self.monitor.get_mut().take();
+        let deadline = self.deadline.take().unwrap();
+        let monitor = self.monitor.get_mut().take().unwrap();
+        let elapsed = deadline <= Instant::now() || monitor.end.is_some();
+        if let Some(end) = monitor.end {
+            reason = end;
+        }
         if let Err(e) = result {
             if !elapsed || !ahk::is_cancelled(&e) {
                 return Err(e);
             }
         }
         self.check()?;
+        self.ctl.report(format!(
+            "Сбор завершён · {} · {} с · {}",
+            f.name,
+            gathering.elapsed().as_secs(),
+            reason.label()
+        ));
         self.set_shift_lock(false)?;
+        if reason == End::Night {
+            return Ok(());
+        }
+        if reason == End::Idle {
+            return self.route_failure(reason.label());
+        }
+        let [yaw, pitch] = monitor.camera;
+        for (delta, negative, positive) in [(yaw % 8, "sc034", "sc033"), (pitch, "sc151", "sc149")]
+        {
+            for _ in 0..delta.unsigned_abs() {
+                self.check()?;
+                self.input
+                    .key_press(if delta < 0 { negative } else { positive });
+            }
+        }
         if let Some((_, key)) = rot {
             self.input
                 .send_string(&format!("{{{key} {}}}", f.rotate_times));
         }
+        self.update_growth(&f.name, false)?;
+        self.recovery.in_field(false);
         self.ctl.report("Возврат к улью");
-        if let Some(code) = back {
+        if self.whirligig()? {
+            self.after_whirligig()?;
+        } else if let Some(code) = back {
             self.run_script(&code, f)?;
-            self.wreath(f)?;
+            if matches!(reason, End::Time | End::Pack) {
+                self.wreath(f)?;
+            }
+            self.find_walk_hive()?;
         } else {
             self.reset()?;
         }
@@ -878,7 +1042,8 @@ impl Engine {
 }
 impl Host for Engine {
     fn cancelled(&self) -> bool {
-        self.ctl.stop.is_cancelled()
+        (!self.recovery.is_active() && self.recovery.pending())
+            || self.ctl.stop.is_cancelled()
             || self.ctl.pause.is_cancelled()
             || self.full()
             || self.deadline.is_some_and(|t| Instant::now() >= t)
@@ -917,6 +1082,14 @@ impl Host for Engine {
                 for _ in 0..count as usize {
                     self.check()?;
                     self.input.key_press(key);
+                    if let Some(m) = self.monitor.get_mut() {
+                        match key {
+                            "sc033" => m.camera[0] -= 1,
+                            "sc034" => m.camera[0] += 1,
+                            "sc149" => m.camera[1] = (m.camera[1] - 1).max(-10),
+                            _ => m.camera[1] = (m.camera[1] + 1).min(10),
+                        }
+                    }
                 }
             }
             "nm_gotoramp" => self.ramp()?,
@@ -933,9 +1106,9 @@ impl Host for Engine {
         Ok(Value::Void)
     }
 }
-pub fn check_capture() -> Result<()> {
+pub fn check_capture(base: &std::path::Path) -> Result<()> {
     let mut capture = Capture::new();
-    let assets = Assets::load(&crate::config::resolve_base_dir())?;
+    let assets = Assets::load(base)?;
     println!("Выберите монитор и переключитесь в Sober. Ввод не отправляется.");
     capture.start();
     let frame = capture
@@ -949,6 +1122,18 @@ pub fn check_capture() -> Result<()> {
     let offset = hud(&capture, &assets)?;
     println!("Панель пыльцы: OK · offset Y = {offset}");
     let f = capture.frame().context("Нет кадра")?;
+    let cfg = Config::load(crate::config::default_config_path(base))?;
+    let speed = cfg.get_f64("Settings", "MoveSpeedNum", 28.);
+    let m = walk::movement(&f, &assets, speed, offset, 0.).context("Нет шаблонов скорости")?;
+    println!(
+        "Move speed: {speed:.2} · по баффам: {:.2} studs/s · NewWalk: {}",
+        m.speed,
+        cfg.get_bool("Settings", "NewWalk", true)
+    );
+    println!(
+        "Haste ×{} · Coconut: {} · Haste+: {} · Bear: {} · Oil: {} · Smoothie: {}",
+        m.haste, m.coconut, m.plus, m.bear, m.oil, m.smoothie
+    );
     println!("Shift Lock: {}", hive::shift_lock(&f, &assets)?);
     println!("Улей: {:?}", hive::indicators(&f, &assets, offset)?);
     let area = walk::crop_frame(&f, f.width as i32 / 2 - 200, offset, 400, 160);
@@ -988,6 +1173,16 @@ fn honeycomb_uses_only_bottom_rows() {
     }
 }
 pub fn run(cfg: Config, ctl: Control) -> Result<()> {
+    if cfg.get_bool("Boost", "AutoFieldBoostActive", false) {
+        ensure!(
+            !cfg.get_bool("Boost", "BoostChaserCheck", false),
+            "Boost: выберите Auto Field Boost или Gather in boosted field"
+        );
+        ensure!(
+            !boost::conflict(&cfg),
+            "Boost: для Dice и Glitter нужны отдельные слоты 2–7 в режиме Never"
+        );
+    }
     let speed = cfg.get_f64("Settings", "MoveSpeedNum", 28.);
     ensure!(
         (1.0..=200.).contains(&speed) && (1..=6).contains(&cfg.get_int("Settings", "HiveSlot", 6)),
@@ -1028,9 +1223,15 @@ pub fn run(cfg: Config, ctl: Control) -> Result<()> {
     if !walk::sleep_cancellable(Duration::from_secs(5), &|| ctl.stop.is_cancelled()) {
         return Ok(());
     }
-    let offset = hud(&capture, &assets)?;
+    let recovery = recovery::Recovery::new(&cfg, &capture, &assets)?;
+    let offset = if recovery.pending() {
+        0
+    } else {
+        hud(&capture, &assets)?
+    };
     let mut slot = cfg.get_int("Gather", "CurrentFieldNum", 1).clamp(1, 3) as usize;
     let mut engine = Engine {
+        recovery,
         cfg,
         capture,
         input,
@@ -1056,13 +1257,25 @@ pub fn run(cfg: Config, ctl: Control) -> Result<()> {
                 profile.save_if_dirty()?;
                 engine.cfg = profile;
             }
+            engine.recovery.resume();
+            continue;
+        }
+        if engine.recovery.pending() {
+            let result = engine.recover();
+            engine.input.release_all();
+            if ctl.stop.is_cancelled() || ctl.pause.is_cancelled() {
+                continue;
+            }
+            result?;
             continue;
         }
         let f = engine.cfg.field_slot(slot);
         if !f.name.eq_ignore_ascii_case("None") {
             skipped = 0;
             let result = (|| -> Result<()> {
+                engine.check()?;
                 let mut ran = false;
+                let mut quest = quests::Plan::default();
                 for task in engine.cfg.priority_list() {
                     match task.as_str() {
                         "Night" => engine.night_match(&f)?,
@@ -1073,13 +1286,42 @@ pub fn run(cfg: Config, ctl: Control) -> Result<()> {
                             engine.bosses(&f)?;
                         }
                         "Collect" => engine.collect(&f)?,
-                        "Boost" => engine.boost(&f)?,
+                        "QuestRotate" => quest = engine.quests(&f)?,
+                        "Boost" => {
+                            engine.sticker_stack(&f)?;
+                            if quest.field.is_none()
+                                || engine.cfg.get_bool("Quests", "QuestBoostCheck", false)
+                            {
+                                engine.wind_shrine(&f)?;
+                                engine.boost(&f)?;
+                            }
+                        }
                         "GoGather" => {
-                            let selected = match planters::gather_field(&mut engine.cfg, &f) {
-                                Some(field) => field,
-                                None => engine.boosted_field(&f)?,
+                            let allow = quest.field.is_none()
+                                || engine.cfg.get_bool("Quests", "QuestBoostCheck", false);
+                            let boosted = if allow {
+                                engine.boosted_field(&f)?
+                            } else {
+                                None
                             };
-                            engine.cycle(&selected)?;
+                            let chasing = boosted.is_some();
+                            let preferred = boosted.or_else(|| quest.field.take());
+                            let plant = if preferred.is_none() {
+                                planters::gather_field(&mut engine.cfg, &f)
+                            } else {
+                                None
+                            };
+                            let manual = plant.is_some()
+                                && engine.cfg.get_int("Planters", "PlanterMode", 0) == 1;
+                            let selected = preferred.or(plant).unwrap_or(f.clone());
+                            engine.cycle(
+                                &selected,
+                                quest.interrupt,
+                                allow,
+                                chasing,
+                                quest.index.filter(|_| !chasing),
+                                manual,
+                            )?;
                             ran = true;
                         }
                         _ => (),
@@ -1090,13 +1332,23 @@ pub fn run(cfg: Config, ctl: Control) -> Result<()> {
                 }
                 Ok(())
             })();
+            engine.recovery.in_field(false);
             engine.input.release_all();
+            if engine.recovery.pending() {
+                if let Err(e) = result {
+                    if !ahk::is_cancelled(&e) {
+                        ctl.report(format!("{e:#}"));
+                    }
+                }
+                continue;
+            }
             if let Err(e) = result {
                 if ahk::is_cancelled(&e) {
                     continue;
                 }
                 return Err(e);
             }
+            engine.recovery.completed();
         } else {
             skipped += 1;
             ensure!(skipped < 3, "Нет активных полей");
@@ -1107,40 +1359,50 @@ pub fn run(cfg: Config, ctl: Control) -> Result<()> {
 }
 
 fn hud(capture: &Capture, assets: &Assets) -> Result<i32> {
-    let bm = assets.get("toppollen").context("missing pollen template")?;
-    let fill = assets.get("toppollenfill");
     for _ in 0..20 {
         let frame = capture.frame().with_context(|| capture.status())?;
         ensure!(
             frame.captured_at.elapsed() < Duration::from_secs(3),
             "PipeWire: кадр старше 3 с. Ввод не начат"
         );
-        let top = walk::crop_frame(&frame, frame.width as i32 / 2, 0, 60, 100);
-        if let Some((x, y)) = find(&top, bm, 0, 0, 0, 0, 20) {
-            if !fill.is_some_and(|fill| {
-                find(
-                    &top,
-                    fill,
-                    x as i32,
-                    y as i32,
-                    (x + 40) as i32,
-                    (y + 9) as i32,
-                    20,
-                )
-                .is_some()
-            }) {
-                return Ok(y as i32 - 14);
-            }
+        if let Some(offset) = hud_offset(&frame, assets) {
+            return Ok(offset);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     bail!("Не вижу панель пыльцы Sober. Проверьте монитор, полноэкранный режим и масштаб. Ввод не начат")
 }
+fn hud_offset(frame: &Frame, assets: &Assets) -> Option<i32> {
+    let bm = assets.get("toppollen")?;
+    let fill = assets.get("toppollenfill")?;
+    let top = walk::crop_frame(frame, frame.width as i32 / 2 - 12, 0, 96, 140);
+    // The Pollen template contains transparent pixels. A flat dark overlay can
+    // match its letters before the actual HUD. Reject each such hit individually.
+    for (x, y) in crate::image::image_search(&top, bm, 0, 8, 0, 0, 20, None, 1, 0) {
+        if find(
+            &top,
+            fill,
+            x as i32,
+            y as i32,
+            (x + bm.width - 1) as i32,
+            (y + bm.height - 1) as i32,
+            20,
+        )
+        .is_none()
+        {
+            return Some(y as i32 - 14);
+        }
+    }
+    None
+}
 #[test]
 fn boost_templates_and_wind() {
     use crate::image::Image;
     let assets = Assets::load(&crate::config::resolve_base_dir()).unwrap();
-    for (_, fields) in BOOSTERS {
+    for (_, fields) in BOOSTERS
+        .into_iter()
+        .chain([("Extra", &["Mountain Top", "Coconut"][..])])
+    {
         for field in fields {
             let key = format!("{}1", field.replace(' ', ""));
             let icon = assets
@@ -1191,20 +1453,14 @@ fn collect_timers() {
 }
 #[test]
 fn rolling_pack() {
-    let mut m = PackMonitor {
-        target: 95.,
-        next: Instant::now(),
-        samples: Default::default(),
-        full: false,
-        field: String::new(),
-    };
+    let mut m = PackMonitor::new(95., String::new());
     m.push(0);
     for _ in 0..5 {
         m.push(100);
     }
-    assert!(!m.full);
+    assert_eq!(m.end, None);
     assert_eq!(m.push(100), 100.);
-    assert!(m.full);
+    assert_eq!(m.end, Some(End::Pack));
 }
 #[test]
 fn pack_thresholds() {
